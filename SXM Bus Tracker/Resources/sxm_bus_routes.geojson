@@ -1,0 +1,131 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "demo-philipsburg-maho-westbound",
+        "route_group_id": "demo-philipsburg-maho",
+        "name": "demo-philipsburg-maho-westbound",
+        "display_name": "Philipsburg - Maho Demo",
+        "origin_name": "Philipsburg",
+        "destination_name": "Maho",
+        "origin_destination_id": "philipsburg",
+        "destination_id": "maho",
+        "color": "#E53935",
+        "direction": "westbound",
+        "active": true,
+        "loops": false,
+        "reverse_route_id": "demo-maho-philipsburg-eastbound",
+        "destination_ids": ["cole-bay", "simpson-bay", "maho"],
+        "demo_note": "Temporary demonstration route only. This is not a real Sint Maarten route claim."
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.0458, 18.0262],
+          [-63.0548, 18.0276],
+          [-63.0661, 18.0319],
+          [-63.0784, 18.0360],
+          [-63.0922, 18.0399],
+          [-63.1055, 18.0416],
+          [-63.1169, 18.0402],
+          [-63.1267, 18.0391]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "demo-maho-philipsburg-eastbound",
+        "route_group_id": "demo-philipsburg-maho",
+        "name": "demo-maho-philipsburg-eastbound",
+        "display_name": "Philipsburg - Maho Demo",
+        "origin_name": "Maho",
+        "destination_name": "Philipsburg",
+        "origin_destination_id": "maho",
+        "destination_id": "philipsburg",
+        "color": "#E53935",
+        "direction": "eastbound",
+        "active": true,
+        "loops": false,
+        "reverse_route_id": "demo-philipsburg-maho-westbound",
+        "destination_ids": ["simpson-bay", "cole-bay", "philipsburg"],
+        "demo_note": "Reverse geometry is demonstration data only. Real inbound and outbound routes may follow different roads, and both directions must later be surveyed or verified independently."
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.1267, 18.0391],
+          [-63.1169, 18.0402],
+          [-63.1055, 18.0416],
+          [-63.0922, 18.0399],
+          [-63.0784, 18.0360],
+          [-63.0661, 18.0319],
+          [-63.0548, 18.0276],
+          [-63.0458, 18.0262]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "demo-cole-bay-dutch-quarter-northbound",
+        "route_group_id": "demo-cole-bay-dutch-quarter",
+        "name": "demo-cole-bay-dutch-quarter-northbound",
+        "display_name": "Cole Bay - Dutch Quarter Demo",
+        "origin_name": "Cole Bay",
+        "destination_name": "Dutch Quarter",
+        "origin_destination_id": "cole-bay",
+        "destination_id": "dutch-quarter",
+        "color": "#1976D2",
+        "direction": "northbound",
+        "active": true,
+        "loops": false,
+        "reverse_route_id": "demo-dutch-quarter-cole-bay-southbound",
+        "destination_ids": ["dutch-quarter"],
+        "demo_note": "Temporary demonstration transfer route only. This is not a real Sint Maarten route claim."
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.0784, 18.0360],
+          [-63.0705, 18.0384],
+          [-63.0618, 18.0410],
+          [-63.0548, 18.0430],
+          [-63.0485, 18.0442]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "route_id": "demo-dutch-quarter-cole-bay-southbound",
+        "route_group_id": "demo-cole-bay-dutch-quarter",
+        "name": "demo-dutch-quarter-cole-bay-southbound",
+        "display_name": "Cole Bay - Dutch Quarter Demo",
+        "origin_name": "Dutch Quarter",
+        "destination_name": "Cole Bay",
+        "origin_destination_id": "dutch-quarter",
+        "destination_id": "cole-bay",
+        "color": "#1976D2",
+        "direction": "southbound",
+        "active": true,
+        "loops": false,
+        "reverse_route_id": "demo-cole-bay-dutch-quarter-northbound",
+        "destination_ids": ["cole-bay"],
+        "demo_note": "Reverse geometry is demonstration data only. Real inbound and outbound routes may follow different roads, and both directions must later be surveyed or verified independently."
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.0485, 18.0442],
+          [-63.0548, 18.0430],
+          [-63.0618, 18.0410],
+          [-63.0705, 18.0384],
+          [-63.0784, 18.0360]
+        ]
+      }
+    }
+  ]
+}

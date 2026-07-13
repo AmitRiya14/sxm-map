@@ -1,0 +1,294 @@
+import Combine
+import SwiftUI
+
+struct DriverRootView: View {
+    @EnvironmentObject private var session: AppSession
+    @EnvironmentObject private var networkStore: TransitNetworkStore
+    @StateObject private var viewModel = DriverViewModel()
+    @State private var isShowingSettings = false
+    @State private var isShowingEndTripConfirmation = false
+    
+    var body: some View {
+        NavigationView {
+            Group {
+                switch viewModel.presentationState {
+                case .setup:
+                    DriverTripSetupView(
+                        viewModel: viewModel,
+                        onOpenSettings: {
+                            isShowingSettings = true
+                        }
+                    )
+                case .activeTrip:
+                    ActiveDriverTripView(
+                        viewModel: viewModel,
+                        onOpenSettings: {
+                            isShowingSettings = true
+                        },
+                        onRequestEndTrip: {
+                            isShowingEndTripConfirmation = true
+                        }
+                    )
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            AccountSettingsView(
+                roleChangeNote: viewModel.canEndTrip ? "Changing role or signing out will end the active demo trip." : nil,
+                requiresLeaveConfirmation: viewModel.canEndTrip,
+                onPrepareToLeaveRole: {
+                    viewModel.cleanup()
+                }
+            )
+            .environmentObject(session)
+        }
+        .confirmationDialog(
+            "End demo trip?",
+            isPresented: $isShowingEndTripConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("End Trip", role: .destructive) {
+                Task { await viewModel.endTrip() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This stops the local simulated driver updates and returns to setup.")
+        }
+        .onDisappear {
+            viewModel.cleanup()
+        }
+        .task {
+            await configureDriverService()
+            await networkStore.loadIfNeeded()
+            if let result = networkStore.result { viewModel.applyNetworkResult(result) }
+        }
+        .onReceive(networkStore.$result.compactMap { $0 }) { result in
+            viewModel.applyNetworkResult(result)
+        }
+    }
+    
+    private func configureDriverService() async {
+        guard let user = session.authenticatedUser else { return }
+        let profile = DriverProfile(id: user.assignedDriverID ?? user.id, displayName: user.displayName)
+        let service: any DriverTripProviding
+        if AppConfiguration.current.authenticationMode == .localDemo {
+            service = LocalDemoDriverTripService()
+        } else {
+            service = RESTDriverTripService(baseURL: AppConfiguration.current.apiBaseURL, client: session.makeAuthenticatedAPIClient())
+        }
+        await viewModel.configure(service: service, driverProfile: profile)
+    }
+}
+
+private struct DriverTripSetupView: View {
+    @ObservedObject var viewModel: DriverViewModel
+    let onOpenSettings: () -> Void
+    
+    var body: some View {
+        List {
+            Section("Driver") {
+                detailRow("Name", value: viewModel.driverProfile.displayName)
+                detailRow("GPS", value: "When-in-use only")
+                detailRow("Connection", value: viewModel.connectionStatus.displayName)
+                detailRow("Trip", value: viewModel.tripStatus.displayName)
+            }
+            
+            if viewModel.isLoadingData {
+                Section {
+                    ProgressView("Loading driver data...")
+                }
+            }
+            
+            if let serviceErrorMessage = viewModel.serviceErrorMessage {
+                Section("Service") {
+                    Label(serviceErrorMessage, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            
+            Section("Vehicle") {
+                ForEach(viewModel.availableVehicles) { vehicle in
+                    Button {
+                        viewModel.selectedVehicle = vehicle
+                    } label: {
+                        selectionRow(
+                            title: vehicle.displayName,
+                            subtitle: "Assigned demo vehicle",
+                            isSelected: viewModel.selectedVehicle == vehicle
+                        )
+                    }
+                }
+            }
+            
+            Section("Route") {
+                ForEach(viewModel.availableRoutes) { route in
+                    Button {
+                        viewModel.selectedRoute = route
+                    } label: {
+                        selectionRow(
+                            title: JourneyPresentationFormatter.routeTitle(route),
+                            subtitle: "Direction: \(route.directionDisplayName)",
+                            isSelected: viewModel.selectedRoute?.routeID == route.routeID
+                        )
+                    }
+                }
+            }
+            
+            Section("Trip Controls") {
+                if let validationMessage = viewModel.validationMessage {
+                    Label(validationMessage, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                
+                Button {
+                    Task { _ = await viewModel.startTrip() }
+                } label: {
+                    Label(viewModel.isStartingTrip ? "Starting..." : "Start Trip", systemImage: "play.circle")
+                }
+                .disabled(!viewModel.canStartTrip)
+                
+                Text("Foreground GPS only. Background location is not enabled.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .navigationTitle("Driver Setup")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: onOpenSettings) {
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityLabel("Driver settings")
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
+    
+    private func detailRow(_ title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+    
+    private func selectionRow(title: String, subtitle: String, isSelected: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(isSelected ? .accentColor : .secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .foregroundColor(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(subtitle)\(isSelected ? ", selected" : "")")
+    }
+}
+
+private struct ActiveDriverTripView: View {
+    @ObservedObject var viewModel: DriverViewModel
+    let onOpenSettings: () -> Void
+    let onRequestEndTrip: () -> Void
+    
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 1)) { context in
+            List {
+                Section {
+                    Label("Backend Trip Active", systemImage: "checkmark.circle.fill")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityLabel("Backend trip active")
+                    Text("Foreground-only tracking. Background location is not enabled.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                
+                Section("Assignment") {
+                    detailRow("Vehicle", value: viewModel.activeTripSession?.vehicle.displayName ?? "Not available")
+                    detailRow("Route", value: viewModel.activeTripSession.map { JourneyPresentationFormatter.routeTitle($0.route) } ?? "Not available")
+                    detailRow("Direction", value: viewModel.activeTripSession?.route.directionDisplayName ?? "Not available")
+                }
+                
+                Section("Trip") {
+                    detailRow("Started", value: formattedStartTime)
+                    detailRow("Elapsed", value: elapsedText(at: context.date))
+                    detailRow("GPS", value: viewModel.gpsStatusText)
+                    detailRow("Accuracy", value: viewModel.gpsAccuracyText)
+                    detailRow("Connection", value: viewModel.connectionStatus.displayName)
+                    detailRow("Last location", value: JourneyPresentationFormatter.lastUpdated(viewModel.lastLocationUpdate ?? viewModel.activeTripSession?.lastLocationAt, relativeTo: context.date))
+                    detailRow("Last upload", value: JourneyPresentationFormatter.lastUpdated(viewModel.lastSuccessfulUpload, relativeTo: context.date))
+                    detailRow("Pending queue", value: "\(viewModel.pendingOfflineUpdateCount)")
+                }
+                
+                Section {
+                    Button(role: .destructive, action: onRequestEndTrip) {
+                        Label("End Trip", systemImage: "stop.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityLabel("End active demo trip")
+                }
+            }
+            .navigationTitle("Active Trip")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "person.crop.circle")
+                    }
+                    .accessibilityLabel("Driver settings")
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        }
+    }
+    
+    private var formattedStartTime: String {
+        guard let startedAt = viewModel.activeTripSession?.startedAt else {
+            return "Not available"
+        }
+        
+        return startedAt.formatted(date: .omitted, time: .shortened)
+    }
+    
+    private func elapsedText(at date: Date) -> String {
+        guard let startedAt = viewModel.activeTripSession?.startedAt else {
+            return "Not available"
+        }
+        
+        let seconds = max(0, Int(date.timeIntervalSince(startedAt)))
+        let minutes = seconds / 60
+        let remainingSeconds = seconds % 60
+        if minutes == 0 {
+            return "\(remainingSeconds) sec"
+        }
+        
+        return "\(minutes) min \(remainingSeconds) sec"
+    }
+    
+    private func detailRow(_ title: String, value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(title)
+            Spacer(minLength: 12)
+            Text(value)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

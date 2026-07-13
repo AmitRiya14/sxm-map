@@ -1,0 +1,257 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-westbound-pickup-philipsburg",
+        "name": "Philipsburg Demo Pickup",
+        "landmark": "Boardwalk area",
+        "route_ids": ["demo-philipsburg-maho-westbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "westbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0458, 18.0262]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-westbound-pickup-cole-bay",
+        "name": "Cole Bay Westbound Demo Pickup",
+        "landmark": "Causeway approach",
+        "route_ids": ["demo-philipsburg-maho-westbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "westbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0784, 18.0360]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-westbound-pickup-simpson-bay",
+        "name": "Simpson Bay Westbound Demo Pickup",
+        "landmark": "Lagoon road area",
+        "route_ids": ["demo-philipsburg-maho-westbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "westbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.1055, 18.0416]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-westbound-pickup-maho",
+        "name": "Maho Westbound Demo Pickup",
+        "landmark": "Airport road area",
+        "route_ids": ["demo-philipsburg-maho-westbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "westbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.1267, 18.0391]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-eastbound-pickup-maho",
+        "name": "Maho Eastbound Demo Pickup",
+        "landmark": "Airport road area",
+        "route_ids": ["demo-maho-philipsburg-eastbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "eastbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.1267, 18.0391]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-eastbound-pickup-simpson-bay",
+        "name": "Simpson Bay Eastbound Demo Pickup",
+        "landmark": "Lagoon road area",
+        "route_ids": ["demo-maho-philipsburg-eastbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "eastbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.1055, 18.0416]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-eastbound-pickup-cole-bay",
+        "name": "Cole Bay Eastbound Demo Pickup",
+        "landmark": "Causeway approach",
+        "route_ids": ["demo-maho-philipsburg-eastbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "eastbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0784, 18.0360]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-eastbound-pickup-philipsburg",
+        "name": "Philipsburg Eastbound Demo Pickup",
+        "landmark": "Boardwalk area",
+        "route_ids": ["demo-maho-philipsburg-eastbound"],
+        "route_group_ids": ["demo-philipsburg-maho"],
+        "direction": "eastbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0458, 18.0262]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-transfer-cole-bay-northbound-departure",
+        "name": "Cole Bay Northbound Transfer Demo Pickup",
+        "landmark": "Explicit demo transfer departure point",
+        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "northbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0777, 18.0364]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-northbound-pickup-middle-region",
+        "name": "Middle Region Northbound Demo Pickup",
+        "landmark": "Demo-only midpoint",
+        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "northbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0618, 18.0410]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-northbound-pickup-dutch-quarter",
+        "name": "Dutch Quarter Northbound Demo Pickup",
+        "landmark": "Demo destination area",
+        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "northbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0485, 18.0442]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-southbound-pickup-dutch-quarter",
+        "name": "Dutch Quarter Southbound Demo Pickup",
+        "landmark": "Demo origin area",
+        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "southbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0485, 18.0442]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-southbound-pickup-middle-region",
+        "name": "Middle Region Southbound Demo Pickup",
+        "landmark": "Demo-only midpoint",
+        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "southbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0618, 18.0410]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "pickup_point_id": "demo-transfer-cole-bay-southbound-arrival",
+        "name": "Cole Bay Southbound Transfer Demo Pickup",
+        "landmark": "Explicit demo transfer arrival point",
+        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
+        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
+        "direction": "southbound",
+        "is_official_stop": false,
+        "is_accessible": false,
+        "active": true
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.0777, 18.0364]
+      }
+    }
+  ]
+}

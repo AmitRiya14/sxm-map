@@ -1,0 +1,148 @@
+import Foundation
+
+struct DriverVehicleDTO: Codable, Equatable {
+    let id: String
+    let vehicleCode: String
+    let displayName: String
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case vehicleCode = "vehicle_code"
+        case displayName = "display_name"
+    }
+    
+    var assignment: DriverVehicleAssignment {
+        DriverVehicleAssignment(id: id, vehicleCode: vehicleCode, displayName: displayName)
+    }
+}
+
+struct DriverRouteDTO: Codable, Equatable {
+    let id: String
+    let displayName: String
+    let originName: String
+    let destinationName: String
+    let direction: String
+    let color: String
+    let isActive: Bool
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case displayName = "display_name"
+        case originName = "origin_name"
+        case destinationName = "destination_name"
+        case direction
+        case color
+        case isActive = "is_active"
+    }
+    
+    var route: BusRoute {
+        BusRoute(
+            id: id,
+            routeID: id,
+            routeGroupID: "",
+            name: displayName,
+            displayName: displayName,
+            originName: originName,
+            destinationName: destinationName,
+            originDestinationID: nil,
+            terminalDestinationID: nil,
+            colorHex: color,
+            direction: direction,
+            isActive: isActive,
+            loops: false,
+            reverseRouteID: nil,
+            destinationIDs: []
+        )
+    }
+}
+
+struct DriverTripDTO: Codable, Equatable {
+    let id: String
+    let driverUserID: String
+    let vehicle: DriverVehicleDTO
+    let route: DriverRouteDTO
+    let status: String
+    let startedAt: Date
+    let endedAt: Date?
+    let lastLocationAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case driverUserID = "driver_user_id"
+        case vehicle
+        case route
+        case status
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case lastLocationAt = "last_location_at"
+    }
+    
+    func session(driver: DriverProfile) -> DriverTripSession {
+        DriverTripSession(
+            id: id,
+            driver: driver,
+            vehicle: vehicle.assignment,
+            route: route.route,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            lastLocationAt: lastLocationAt
+        )
+    }
+}
+
+struct ActiveDriverTripResponseDTO: Codable, Equatable {
+    let trip: DriverTripDTO?
+}
+
+struct StartDriverTripRequestDTO: Codable, Equatable {
+    let vehicleID: String
+    let routeID: String
+    
+    enum CodingKeys: String, CodingKey {
+        case vehicleID = "vehicle_id"
+        case routeID = "route_id"
+    }
+}
+
+struct DriverLocationEventDTO: Codable, Equatable, Identifiable {
+    var id: String { clientEventID }
+    let clientEventID: String
+    let latitude: Double
+    let longitude: Double
+    let horizontalAccuracy: Double
+    let speed: Double?
+    let heading: Double?
+    let recordedAt: Date
+    
+    enum CodingKeys: String, CodingKey {
+        case clientEventID = "client_event_id"
+        case latitude
+        case longitude
+        case horizontalAccuracy = "horizontal_accuracy"
+        case speed
+        case heading
+        case recordedAt = "recorded_at"
+    }
+}
+
+struct DriverLocationUploadRequestDTO: Codable, Equatable {
+    let events: [DriverLocationEventDTO]
+}
+
+struct DriverLocationUploadResponseDTO: Codable, Equatable {
+    let acceptedEventIDs: [String]
+    let duplicateEventIDs: [String]
+    
+    enum CodingKeys: String, CodingKey {
+        case acceptedEventIDs = "accepted_event_ids"
+        case duplicateEventIDs = "duplicate_event_ids"
+    }
+}
+
+struct EndDriverTripRequestDTO: Codable, Equatable {
+    let finalLocation: DriverLocationEventDTO?
+    
+    enum CodingKeys: String, CodingKey {
+        case finalLocation = "final_location"
+    }
+}

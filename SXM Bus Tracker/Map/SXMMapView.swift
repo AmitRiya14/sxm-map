@@ -1,0 +1,546 @@
+import SwiftUI
+import MapLibre
+import CoreLocation
+import Combine
+
+// 1. This tells Xcode how to draw the map canvas using MapLibre
+struct SXMMapView: UIViewRepresentable {
+    @ObservedObject var viewModel: MapViewModel
+    @ObservedObject var passengerLocationManager: PassengerLocationManager
+    @ObservedObject var liveVehicleService: LiveVehicleServiceStore
+    let selectedRouteID: String?
+    let selectedRouteIDs: [String]
+    let selectedVehicleID: String?
+    let recommendedPickupPoint: PickupPoint?
+    let transferPoint: PickupPoint?
+    let centerOnUserRequestID: UUID?
+    let fitTripRequestID: UUID?
+    let passengerLocation: CLLocation?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+    
+    func makeUIView(context: Context) -> MLNMapView {
+        // CARTO Positron is a quiet light basemap that keeps colored overlays readable.
+        let styleURL = URL(string: MapConfiguration.styleURLString)
+        
+        let mapView = MLNMapView(frame: .zero, styleURL: styleURL)
+        mapView.minimumZoomLevel = MapConfiguration.minimumZoomLevel
+        mapView.maximumZoomLevel = MapConfiguration.maximumZoomLevel
+        
+        // CRITICAL FIX: Forces the map to fill the screen, preventing the SwiftUI blank screen bug
+        mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        
+        mapView.delegate = context.coordinator
+        context.coordinator.addPickupTapGestureRecognizerIfNeeded(to: mapView)
+        
+        // Center the camera viewport directly over Sint Maarten
+        mapView.setCenter(CLLocationCoordinate2D(latitude: MapConfiguration.initialLatitude,
+                                                 longitude: MapConfiguration.initialLongitude),
+                          zoomLevel: MapConfiguration.initialZoomLevel,
+                          animated: false)
+        
+        return mapView
+    }
+    
+    func updateUIView(_ uiView: MLNMapView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.enableUserLocationIfPermitted(on: uiView)
+        context.coordinator.handleCenterOnUserRequestIfNeeded(on: uiView)
+        
+        guard let style = uiView.style else {
+            return
+        }
+        
+        context.coordinator.applyNetworkDataIfNeeded(on: style)
+        context.coordinator.applyRouteHighlightIfNeeded(on: style)
+        context.coordinator.applyPickupFilterIfNeeded(on: style)
+        context.coordinator.applyRecommendedPickupIfNeeded(on: style)
+        context.coordinator.applyVehicleLayerIfNeeded(on: style)
+        context.coordinator.handleFitTripRequestIfNeeded(on: uiView)
+    }
+}
+    
+    // 2. The Coordinator waits for the map to finish loading
+    class Coordinator: NSObject, MLNMapViewDelegate {
+        var parent: SXMMapView
+        
+        private let sourceID = MapConfiguration.pmtilesSourceIdentifier
+        private let roadLayerID = MapConfiguration.pmtilesRoadLayerIdentifier
+        private let pickupPointLayerID = "sxm-pickup-points"
+        private let liveVehicleLayerID = "sxm-live-vehicles"
+        private weak var pickupTapGestureRecognizer: UITapGestureRecognizer?
+        private var hasConfiguredUserLocation = false
+        private var lastHandledCenterOnUserRequestID: UUID?
+        private var lastRouteHighlightKey: String?
+        private var lastPickupFilterKey: String?
+        private var lastRecommendedPickupKey: String?
+        private var lastVehicleLayerKey: String?
+        private var lastHandledFitTripRequestID: UUID?
+        private var lastNetworkDataVersion: String?
+        
+        init(_ parent: SXMMapView) {
+            self.parent = parent
+        }
+        
+        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            AppLogger.debug("Map style loaded", category: .map)
+            resetAppliedMapState()
+            
+            guard let customSource = addPMTilesSourceIfNeeded(to: style) else {
+                return
+            }
+            
+            addRoadLayerIfNeeded(to: style, source: customSource)
+            BusRouteLayerManager.addDemonstrationRouteIfNeeded(to: style)
+            PickupPointLayerManager.addPickupPointsIfNeeded(to: style)
+            applyNetworkDataIfNeeded(on: style)
+            applyRouteHighlightIfNeeded(on: style)
+            applyPickupFilterIfNeeded(on: style)
+            applyRecommendedPickupIfNeeded(on: style)
+            applyVehicleLayerIfNeeded(on: style)
+        }
+        
+        func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
+            AppLogger.debug("Map failed to load: \(error.localizedDescription)", category: .map)
+        }
+        
+        func applyRouteHighlightIfNeeded(on style: MLNStyle) {
+            let key = routeStateKey
+            guard key != lastRouteHighlightKey else {
+                return
+            }
+            
+            BusRouteLayerManager.updateRouteHighlight(
+                on: style,
+                selectedRouteIDs: parent.selectedRouteIDs,
+                activeRouteID: parent.selectedRouteID
+            )
+            lastRouteHighlightKey = key
+        }
+
+        func applyNetworkDataIfNeeded(on style: MLNStyle) {
+            guard parent.viewModel.networkDataVersion != lastNetworkDataVersion else { return }
+            BusRouteLayerManager.updateRouteData(routes: parent.viewModel.availableRoutes, geometries: parent.viewModel.routeGeometries, on: style)
+            PickupPointLayerManager.updatePickupPointData(parent.viewModel.pickupPoints, on: style)
+            lastNetworkDataVersion = parent.viewModel.networkDataVersion
+            lastRouteHighlightKey = nil
+            lastPickupFilterKey = nil
+        }
+        
+        func applyPickupFilterIfNeeded(on style: MLNStyle) {
+            let key = routeStateKey
+            guard key != lastPickupFilterKey else {
+                return
+            }
+            
+            PickupPointLayerManager.updatePickupPointFilter(on: style, selectedRouteIDs: parent.selectedRouteIDs)
+            lastPickupFilterKey = key
+        }
+        
+        func applyVehicleLayerIfNeeded(on style: MLNStyle) {
+            let key = vehicleLayerStateKey
+            guard key != lastVehicleLayerKey else {
+                return
+            }
+            
+            LiveVehicleLayerManager.addOrUpdateVehicles(
+                parent.liveVehicleService.vehicles,
+                on: style,
+                selectedRouteIDs: parent.selectedRouteIDs,
+                selectedVehicleID: parent.selectedVehicleID
+            )
+            lastVehicleLayerKey = key
+        }
+        
+        func applyRecommendedPickupIfNeeded(on style: MLNStyle) {
+            let key = [
+                parent.recommendedPickupPoint?.id ?? "",
+                parent.transferPoint?.id ?? ""
+            ].joined(separator: "#")
+            guard key != lastRecommendedPickupKey else {
+                return
+            }
+            
+            PickupPointLayerManager.updateRecommendedPickupPoint(parent.recommendedPickupPoint, on: style)
+            PickupPointLayerManager.updateTransferPickupPoint(parent.transferPoint, on: style)
+            lastRecommendedPickupKey = key
+        }
+        
+        private func resetAppliedMapState() {
+            lastRouteHighlightKey = nil
+            lastPickupFilterKey = nil
+            lastRecommendedPickupKey = nil
+            lastVehicleLayerKey = nil
+            lastNetworkDataVersion = nil
+        }
+        
+        private var routeStateKey: String {
+            [
+                parent.selectedRouteID ?? "",
+                parent.selectedRouteIDs.joined(separator: ",")
+            ].joined(separator: "#")
+        }
+        
+        private var vehicleLayerStateKey: String {
+            let vehiclesKey = parent.liveVehicleService.vehicles
+                .map { vehicle in
+                    [
+                        vehicle.id,
+                        vehicle.routeID,
+                        String(format: "%.7f", vehicle.latitude),
+                        String(format: "%.7f", vehicle.longitude),
+                        String(format: "%.2f", vehicle.heading),
+                        String(format: "%.2f", vehicle.speedMetresPerSecond),
+                        vehicle.status,
+                        String(vehicle.lastSeenAt.timeIntervalSince1970)
+                    ].joined(separator: "|")
+                }
+                .joined(separator: ";")
+            
+            return [
+                routeStateKey,
+                parent.selectedVehicleID ?? "",
+                vehiclesKey
+            ].joined(separator: "#")
+        }
+        
+        func handleFitTripRequestIfNeeded(on mapView: MLNMapView) {
+            guard let requestID = parent.fitTripRequestID,
+                  requestID != lastHandledFitTripRequestID else {
+                return
+            }
+            
+            lastHandledFitTripRequestID = requestID
+            
+            guard let pickupPoint = parent.recommendedPickupPoint else {
+                return
+            }
+            
+            let pickupCoordinate = CLLocationCoordinate2D(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)
+            guard CLLocationCoordinate2DIsValid(pickupCoordinate) else {
+                return
+            }
+            
+            guard let passengerLocation = parent.passengerLocation,
+                  CLLocationCoordinate2DIsValid(passengerLocation.coordinate) else {
+                mapView.setCenter(pickupCoordinate, zoomLevel: 14.5, animated: true)
+                return
+            }
+            
+            let midpoint = CLLocationCoordinate2D(
+                latitude: (passengerLocation.coordinate.latitude + pickupCoordinate.latitude) / 2,
+                longitude: (passengerLocation.coordinate.longitude + pickupCoordinate.longitude) / 2
+            )
+            let distance = passengerLocation.distance(from: CLLocation(latitude: pickupCoordinate.latitude, longitude: pickupCoordinate.longitude))
+            mapView.setCenter(midpoint, zoomLevel: zoomLevel(for: distance), animated: true)
+        }
+        
+        private func zoomLevel(for distance: CLLocationDistance) -> Double {
+            switch distance {
+            case 0..<400:
+                return 15.5
+            case 400..<1_000:
+                return 14.5
+            case 1_000..<2_500:
+                return 13.5
+            default:
+                return 12.5
+            }
+        }
+        
+        func enableUserLocationIfPermitted(on mapView: MLNMapView) {
+            let authorizationStatus = parent.passengerLocationManager.authorizationStatus
+            guard authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways else {
+                return
+            }
+            
+            if !hasConfiguredUserLocation || !mapView.showsUserLocation {
+                mapView.showsUserLocation = true
+                hasConfiguredUserLocation = true
+                AppLogger.debug("Map user-location display enabled", category: .location)
+    }
+}
+
+
+        
+        func handleCenterOnUserRequestIfNeeded(on mapView: MLNMapView) {
+            guard let requestID = parent.centerOnUserRequestID,
+                  requestID != lastHandledCenterOnUserRequestID else {
+                return
+            }
+            
+            lastHandledCenterOnUserRequestID = requestID
+            
+            guard let location = parent.passengerLocation,
+                  CLLocationCoordinate2DIsValid(location.coordinate) else {
+                return
+            }
+            
+            mapView.setCenter(location.coordinate, zoomLevel: MapConfiguration.userLocationZoomLevel, animated: true)
+        }
+        
+        func addPickupTapGestureRecognizerIfNeeded(to mapView: MLNMapView) {
+            if let pickupTapGestureRecognizer,
+               mapView.gestureRecognizers?.contains(pickupTapGestureRecognizer) == true {
+                return
+            }
+            
+            let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleMapTap(_:)))
+            tapGestureRecognizer.cancelsTouchesInView = false
+            mapView.addGestureRecognizer(tapGestureRecognizer)
+            pickupTapGestureRecognizer = tapGestureRecognizer
+        }
+        
+        @objc private func handleMapTap(_ gestureRecognizer: UITapGestureRecognizer) {
+            guard gestureRecognizer.state == .ended,
+                  let mapView = gestureRecognizer.view as? MLNMapView else {
+                return
+            }
+            
+            let tapPoint = gestureRecognizer.location(in: mapView)
+            let vehicleFeatures = mapView.visibleFeatures(at: tapPoint, styleLayerIdentifiers: Set([liveVehicleLayerID]))
+            if let feature = vehicleFeatures.first,
+               let vehicle = liveVehicle(from: feature) {
+                parent.viewModel.selectedVehicle = vehicle
+                return
+            }
+            
+            let features = mapView.visibleFeatures(at: tapPoint, styleLayerIdentifiers: Set([pickupPointLayerID]))
+            
+            guard let feature = features.first,
+                  let pickupPoint = pickupPoint(from: feature) else {
+                return
+            }
+            
+            parent.viewModel.selectedPickupPoint = pickupPoint
+        }
+        
+        private func liveVehicle(from feature: MLNFeature) -> LiveVehicle? {
+            guard let pointFeature = feature as? MLNPointFeature else {
+                AppLogger.debug("Tapped vehicle feature does not contain point geometry", category: .vehicle)
+                return nil
+            }
+            
+            let attributes = feature.attributes
+            let vehicleID = stringValue(for: "vehicle_id", in: attributes)
+            let coordinate = pointFeature.coordinate
+            guard !vehicleID.isEmpty,
+                  CLLocationCoordinate2DIsValid(coordinate) else {
+                return nil
+            }
+            
+            let lastSeenTimestamp = doubleValue(for: "last_seen_at", in: attributes)
+            return LiveVehicle(
+                id: stringValue(for: "id", in: attributes).isEmpty ? vehicleID : stringValue(for: "id", in: attributes),
+                vehicleID: vehicleID,
+                publicVehicleCode: stringValue(for: "public_vehicle_code", in: attributes),
+                routeID: stringValue(for: "route_id", in: attributes),
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude,
+                heading: doubleValue(for: "heading", in: attributes),
+                speedMetresPerSecond: doubleValue(for: "speed_metres_per_second", in: attributes),
+                status: stringValue(for: "status", in: attributes),
+                lastSeenAt: Date(timeIntervalSince1970: lastSeenTimestamp)
+            )
+        }
+        
+        private func pickupPoint(from feature: MLNFeature) -> PickupPoint? {
+            guard let pointFeature = feature as? MLNPointFeature else {
+                AppLogger.debug("Tapped pickup feature does not contain point geometry", category: .pickup)
+                return nil
+            }
+            
+            let attributes = feature.attributes
+            let pickupPointID = stringValue(for: "pickup_point_id", in: attributes)
+            let name = stringValue(for: "name", in: attributes)
+            let landmark = stringValue(for: "landmark", in: attributes)
+            let routeIDs = stringArrayValue(for: "route_ids", in: attributes)
+            let routeGroupIDs = stringArrayValue(for: "route_group_ids", in: attributes)
+            let direction = stringValue(for: "direction", in: attributes)
+            let isOfficialStop = boolValue(for: "is_official_stop", in: attributes)
+            let isAccessible = boolValue(for: "is_accessible", in: attributes)
+            let isActive = boolValue(for: "active", in: attributes)
+            let coordinate = pointFeature.coordinate
+            let stableID = pickupPointID.isEmpty ? "\(coordinate.latitude),\(coordinate.longitude)" : pickupPointID
+            
+            return PickupPoint(
+                id: stableID,
+                pickupPointID: pickupPointID,
+                name: name,
+                landmark: landmark,
+                routeIDs: routeIDs,
+                routeGroupIDs: routeGroupIDs,
+                direction: direction,
+                isOfficialStop: isOfficialStop,
+                isAccessible: isAccessible,
+                isActive: isActive,
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude
+            )
+        }
+        
+        private func stringValue(for key: String, in attributes: [String: Any]) -> String {
+            guard let value = attributes[key] else {
+                return ""
+            }
+            
+            if let string = value as? String {
+                return string
+            }
+            
+            if let string = value as? NSString {
+                return string as String
+            }
+            
+            if let number = value as? NSNumber {
+                return number.stringValue
+            }
+            
+            return ""
+        }
+        
+        private func stringArrayValue(for key: String, in attributes: [String: Any]) -> [String] {
+            guard let value = attributes[key] else {
+                return []
+            }
+            
+            if let strings = value as? [String] {
+                return strings
+            }
+            
+            if let nsStrings = value as? [NSString] {
+                return nsStrings.map { $0 as String }
+            }
+            
+            if let array = value as? NSArray {
+                return array.compactMap { item in
+                    if let string = item as? String {
+                        return string
+                    }
+                    
+                    if let string = item as? NSString {
+                        return string as String
+                    }
+                    
+                    if let number = item as? NSNumber {
+                        return number.stringValue
+                    }
+                    
+                    return nil
+                }
+            }
+            
+            if let string = value as? String {
+                return [string]
+            }
+            
+            if let string = value as? NSString {
+                return [string as String]
+            }
+            
+            return []
+        }
+        
+        private func doubleValue(for key: String, in attributes: [String: Any]) -> Double {
+            guard let value = attributes[key] else {
+                return 0
+            }
+            
+            if let double = value as? Double {
+                return double
+            }
+            
+            if let number = value as? NSNumber {
+                return number.doubleValue
+            }
+            
+            if let string = value as? String {
+                return Double(string) ?? 0
+            }
+            
+            if let string = value as? NSString {
+                return Double(string as String) ?? 0
+            }
+            
+            return 0
+        }
+        
+        private func boolValue(for key: String, in attributes: [String: Any]) -> Bool {
+            guard let value = attributes[key] else {
+                return false
+            }
+            
+            if let bool = value as? Bool {
+                return bool
+            }
+            
+            if let number = value as? NSNumber {
+                return number.boolValue
+            }
+            
+            if let string = value as? String {
+                return boolValue(from: string)
+            }
+            
+            if let string = value as? NSString {
+                return boolValue(from: string as String)
+            }
+            
+            return false
+        }
+        
+        private func boolValue(from string: String) -> Bool {
+            switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "yes", "1":
+                return true
+            default:
+                return false
+            }
+        }
+        
+        private func addPMTilesSourceIfNeeded(to style: MLNStyle) -> MLNVectorTileSource? {
+            if let existingSource = style.source(withIdentifier: sourceID) as? MLNVectorTileSource {
+                AppLogger.debug("PMTiles source already exists: \(sourceID)", category: .map)
+                return existingSource
+            }
+            
+            guard let pmtilesFormattedURL = URL(string: "pmtiles://\(MapConfiguration.pmtilesURLString)") else {
+                AppLogger.debug("Map failed to load: invalid PMTiles URL", category: .map)
+                return nil
+            }
+            
+            let customSource = MLNVectorTileSource(identifier: sourceID, configurationURL: pmtilesFormattedURL)
+            style.addSource(customSource)
+            AppLogger.debug("PMTiles source added: \(sourceID)", category: .map)
+            
+            return customSource
+        }
+        
+        private func addRoadLayerIfNeeded(to style: MLNStyle, source: MLNVectorTileSource) {
+            guard style.layer(withIdentifier: roadLayerID) == nil else {
+                AppLogger.debug("Road layer already exists: \(roadLayerID)", category: .map)
+                return
+            }
+            
+            let roadLayer = MLNLineStyleLayer(identifier: roadLayerID, source: source)
+            roadLayer.sourceLayerIdentifier = MapConfiguration.roadsSourceLayerIdentifier
+            
+            // If no roads appear, temporarily remove this predicate. The PMTiles metadata says
+            // roads have a string field named "kind", but the actual feature values may differ.
+            roadLayer.predicate = NSPredicate(format: "kind IN %@", MapConfiguration.roadFilterValues)
+            
+            roadLayer.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
+            roadLayer.lineOpacity = NSExpression(forConstantValue: 0.85)
+            roadLayer.lineWidth = NSExpression(
+                forMLNInterpolating: NSExpression(forKeyPath: "zoomLevel"),
+                curveType: .linear,
+                parameters: nil,
+                stops: NSExpression(forConstantValue: MapConfiguration.roadWidthZoomStops)
+            )
+            
+            style.addLayer(roadLayer)
+            AppLogger.debug("Road layer added: \(roadLayerID)", category: .map)
+        }
+    }

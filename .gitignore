@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Xcode user-specific data and build products
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+
+# Local environment and Python caches
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc

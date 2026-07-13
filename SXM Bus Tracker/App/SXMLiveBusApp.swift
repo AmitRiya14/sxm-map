@@ -11,7 +11,7 @@ import SwiftUI
 struct SXM_Bus_TrackerApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            AppRootView()
         }
     }
 }
