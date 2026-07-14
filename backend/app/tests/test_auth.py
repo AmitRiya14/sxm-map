@@ -11,6 +11,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 import jwt
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -18,11 +19,14 @@ from sqlalchemy.pool import StaticPool
 from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.main import app
-from app.models.driver_trip import DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
+from app.models.driver_trip import DriverOperationalStatus, DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
+from app.models.passenger_report import PassengerReport
 from app.models.refresh_token import RefreshToken
+from app.models.service_alert import ServiceAlert, ServiceAlertSeverity
 from app.models.transit_network import Destination, PickupPoint, Route, RouteGeometry, RouteGroup, RouteTransfer
 from app.models.user import AccountStatus, User, UserRole
 from app.services.password_service import PasswordService
+from app.services.stale_trip_service import StaleTripService
 from app.services.token_service import TokenService
 
 
@@ -168,6 +172,44 @@ def test_access_token_contains_correct_role(client: TestClient, settings: Settin
 
     assert payload["role"] == "admin"
     assert payload["typ"] == "access"
+
+
+def test_production_config_rejects_placeholder_jwt_secret() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            APP_ENV="production",
+            DATABASE_URL="postgresql+psycopg://user:password@db.example.com:5432/sxmlivebus",
+            JWT_SECRET="replace-with-a-long-random-development-secret",
+            ALLOWED_CORS_ORIGINS="https://admin.sxmlivebus.example",
+        )
+
+
+def test_production_config_rejects_wildcard_cors() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            APP_ENV="production",
+            DATABASE_URL="postgresql+psycopg://user:password@db.example.com:5432/sxmlivebus",
+            JWT_SECRET="a-production-secret-value-that-is-long-enough",
+            ALLOWED_CORS_ORIGINS="*",
+        )
+
+
+def test_staging_and_production_do_not_enable_demo_seed_defaults() -> None:
+    staging = Settings(
+        APP_ENV="staging",
+        DATABASE_URL="postgresql+psycopg://user:password@staging-db.example.com:5432/sxmlivebus",
+        JWT_SECRET="a-staging-secret-value-that-is-long-enough",
+        ALLOWED_CORS_ORIGINS="https://staging.sxmlivebus.example",
+    )
+    production = Settings(
+        APP_ENV="production",
+        DATABASE_URL="postgresql+psycopg://user:password@db.example.com:5432/sxmlivebus",
+        JWT_SECRET="a-production-secret-value-that-is-long-enough",
+        ALLOWED_CORS_ORIGINS="https://admin.sxmlivebus.example",
+    )
+
+    assert staging.demo_seed_enabled is False
+    assert production.demo_seed_enabled is False
 
 
 def test_me_returns_current_user(client: TestClient) -> None:
@@ -343,6 +385,12 @@ def test_seeded_network_relationships_and_ios_contract(network_client: TestClien
     assert all(item["reverse_route_id"] in route_ids for item in body["routes"])
     assert all(len(item["coordinates"]) >= 2 for item in body["route_geometries"])
     assert all(set(item["route_ids"]).issubset(route_ids) for item in body["pickup_points"])
+    assert {"side_of_road", "boarding_landmark", "boarding_instructions", "safety_note"}.issubset(body["pickup_points"][0])
+    simpson = next(item for item in body["pickup_points"] if item["id"] == "demo-westbound-pickup-simpson-bay")
+    assert simpson["side_of_road"] == "lagoon_side"
+    assert simpson["boarding_landmark"] == "beside the lagoon road area"
+    assert "lagoon side" in simpson["boarding_instructions"]
+    assert simpson["safety_note"] == "Do not wait across the road from the pickup area."
     assert all(item["from_route_id"] in route_ids and item["to_route_id"] in route_ids for item in body["transfers"])
     assert all(item["arrival_pickup_point_id"] in pickup_ids and item["departure_pickup_point_id"] in pickup_ids for item in body["transfers"])
     assert all(item["is_active"] for item in body["routes"] + body["pickup_points"] + body["transfers"])
@@ -478,6 +526,514 @@ def test_valid_trip_end_twice_and_active_trip_disappears(driver_client: TestClie
     assert active.json()["trip"] is None
 
 
+def test_live_vehicles_empty_before_trip(driver_client: TestClient) -> None:
+    response = driver_client.get("/api/v1/live-vehicles")
+
+    assert response.status_code == 200
+    assert response.json() == {"vehicles": []}
+
+
+def test_live_vehicles_returns_active_vehicle_with_latest_location(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    older = location_event("event-older", latitude=18.03, longitude=-63.07, recorded_at=datetime.now(timezone.utc) - timedelta(seconds=10))
+    latest = location_event("event-latest", latitude=18.04, longitude=-63.08, recorded_at=datetime.now(timezone.utc))
+    assert upload_locations(driver_client, driver_headers, trip_id, [older, latest]).status_code == 200
+
+    response = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["vehicles"]) == 1
+    vehicle = body["vehicles"][0]
+    assert vehicle["vehicle_id"] == "bus-204"
+    assert vehicle["vehicle_code"] == "BUS 204"
+    assert vehicle["display_name"] == "BUS 204"
+    assert vehicle["route_id"] == "demo-philipsburg-maho-westbound"
+    assert vehicle["latitude"] == 18.04
+    assert vehicle["longitude"] == -63.08
+    assert vehicle["trip_id"] == trip_id
+    assert vehicle["status"] == "active"
+    assert vehicle["freshness"] == "fresh"
+    assert "location_timestamp" in vehicle
+    assert "server_received_at" in vehicle
+
+
+def test_live_vehicles_excludes_old_locations(driver_client: TestClient, db_session: Session, settings: Settings) -> None:
+    settings.live_vehicle_max_age_seconds = 120
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("old-live-event")]).status_code == 200
+    location = db_session.scalar(select(VehicleLocation).where(VehicleLocation.client_event_id == "old-live-event"))
+    location.received_at = datetime.now(timezone.utc) - timedelta(seconds=180)
+    db_session.commit()
+
+    response = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers)
+
+    assert response.status_code == 200
+    assert response.json()["vehicles"] == []
+
+
+def test_recent_active_vehicle_remains_visible(driver_client: TestClient, settings: Settings) -> None:
+    settings.live_vehicle_max_age_seconds = 120
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("recent-live-event")]).status_code == 200
+
+    response = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers)
+
+    assert response.status_code == 200
+    vehicles = response.json()["vehicles"]
+    assert len(vehicles) == 1
+    assert vehicles[0]["trip_id"] == trip_id
+
+
+def test_live_vehicles_excludes_ended_trips_and_trips_without_locations(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"] == []
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("event-1")]).status_code == 200
+    assert driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"]
+
+    assert driver_client.post(f"/api/v1/driver/trips/{trip_id}/end", headers=driver_headers, json={}).status_code == 200
+
+    assert driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"] == []
+
+
+def test_live_vehicles_does_not_expose_driver_private_fields(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("event-1")]).status_code == 200
+
+    vehicle = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"][0]
+
+    assert "driver_user_id" not in vehicle
+    assert "driver_name" not in vehicle
+    assert "driver_email" not in vehicle
+    assert "access_token" not in vehicle
+    assert "authorization" not in vehicle
+
+
+def test_live_vehicles_deduplicates_same_vehicle(driver_client: TestClient, db_session: Session) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    first_trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, first_trip_id, [location_event("event-1")]).status_code == 200
+    driver = db_session.scalar(select(User).where(User.email == "driver.dev@sxmlivebus.local"))
+    duplicate_trip = DriverTrip(
+        driver_user_id=driver.id,
+        vehicle_id="bus-204",
+        route_id="demo-philipsburg-maho-westbound",
+        status=DriverTripStatus.active,
+        started_at=datetime.now(timezone.utc),
+    )
+    db_session.add(duplicate_trip)
+    db_session.flush()
+    db_session.add(
+        VehicleLocation(
+            trip_id=duplicate_trip.id,
+            vehicle_id="bus-204",
+            route_id="demo-philipsburg-maho-westbound",
+            client_event_id="manual-duplicate",
+            latitude=18.05,
+            longitude=-63.09,
+            horizontal_accuracy=8,
+            speed=8,
+            heading=90,
+            recorded_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.commit()
+
+    vehicles = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"]
+
+    assert len([vehicle for vehicle in vehicles if vehicle["vehicle_id"] == "bus-204"]) == 1
+
+
+def test_live_vehicles_excludes_invalid_coordinates(driver_client: TestClient, db_session: Session) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    trip = db_session.get(DriverTrip, trip_id)
+    db_session.add(
+        VehicleLocation(
+            trip_id=trip.id,
+            vehicle_id=trip.vehicle_id,
+            route_id=trip.route_id,
+            client_event_id="manual-invalid",
+            latitude=91,
+            longitude=-63.08,
+            horizontal_accuracy=8,
+            speed=8,
+            heading=90,
+            recorded_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.commit()
+
+    response = driver_client.get("/api/v1/live-vehicles", headers=passenger_headers)
+
+    assert response.status_code == 200
+    assert response.json()["vehicles"] == []
+
+
+def test_duplicate_location_upload_does_not_create_additional_row(driver_client: TestClient, db_session: Session) -> None:
+    headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, headers).json()["id"]
+    event = location_event("event-1")
+    assert upload_locations(driver_client, headers, trip_id, [event]).json()["accepted_event_ids"] == ["event-1"]
+
+    duplicate = upload_locations(driver_client, headers, trip_id, [event])
+
+    assert duplicate.status_code == 200
+    assert duplicate.json()["accepted_event_ids"] == []
+    assert duplicate.json()["duplicate_event_ids"] == ["event-1"]
+    rows = db_session.scalars(select(VehicleLocation).where(VehicleLocation.client_event_id == "event-1")).all()
+    assert len(rows) == 1
+
+
+def test_ending_trip_removes_vehicle_from_live_vehicles(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("event-1")]).status_code == 200
+    assert driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"]
+
+    assert driver_client.post(f"/api/v1/driver/trips/{trip_id}/end", headers=driver_headers, json={}).status_code == 200
+
+    assert driver_client.get("/api/v1/live-vehicles", headers=passenger_headers).json()["vehicles"] == []
+
+
+def test_unauthorized_driver_write_endpoints_rejected(driver_client: TestClient) -> None:
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+
+    assert start_trip(driver_client, passenger_headers).status_code == 403
+    assert upload_locations(driver_client, passenger_headers, trip_id, [location_event("passenger-write")]).status_code == 403
+    assert driver_client.post(f"/api/v1/driver/trips/{trip_id}/end", headers=passenger_headers, json={}).status_code == 403
+
+
+def test_stale_maintenance_expires_eligible_trip(driver_client: TestClient, db_session: Session, settings: Settings) -> None:
+    settings.trip_auto_expire_seconds = 1_800
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    trip = db_session.get(DriverTrip, trip_id)
+    trip.started_at = datetime.now(timezone.utc) - timedelta(seconds=2_000)
+    db_session.commit()
+
+    expired_count = StaleTripService(db_session, settings).expire_eligible_trips()
+    db_session.refresh(trip)
+
+    assert expired_count == 1
+    assert trip.status == DriverTripStatus.ended
+    assert trip.ended_at is not None
+    assert driver_client.get("/api/v1/driver/active-trip", headers=driver_headers).json()["trip"] is None
+
+
+def test_stale_maintenance_does_not_expire_healthy_trip(driver_client: TestClient, db_session: Session, settings: Settings) -> None:
+    settings.trip_auto_expire_seconds = 1_800
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+
+    expired_count = StaleTripService(db_session, settings).expire_eligible_trips()
+    trip = db_session.get(DriverTrip, trip_id)
+
+    assert expired_count == 0
+    assert trip.status == DriverTripStatus.active
+
+
+def test_upload_to_expired_trip_is_rejected(driver_client: TestClient, db_session: Session, settings: Settings) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    trip = db_session.get(DriverTrip, trip_id)
+    trip.status = DriverTripStatus.ended
+    trip.ended_at = datetime.now(timezone.utc)
+    db_session.commit()
+
+    response = upload_locations(driver_client, driver_headers, trip_id, [location_event("after-expire")])
+
+    assert response.status_code == 400
+
+
+def test_admin_summary_requires_admin_role(driver_client: TestClient) -> None:
+    assert driver_client.get("/api/v1/admin/operations/summary").status_code == 401
+
+
+def test_passenger_and_driver_cannot_access_admin_summary(driver_client: TestClient) -> None:
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+
+    assert driver_client.get("/api/v1/admin/operations/summary", headers=passenger_headers).status_code == 403
+    assert driver_client.get("/api/v1/admin/operations/summary", headers=driver_headers).status_code == 403
+
+
+def test_admin_summary_aggregate_counts_are_correct(driver_client: TestClient) -> None:
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("admin-counts")]).status_code == 200
+
+    response = driver_client.get("/api/v1/admin/operations/summary", headers=admin_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["database_reachable"] is True
+    assert body["active_trip_count"] == 1
+    assert body["live_vehicle_count"] == 1
+    assert body["active_vehicle_count"] == 3
+    assert body["active_route_count"] > 0
+    assert "driver_email" not in body
+
+
+def test_stale_only_admin_action_refuses_healthy_trip(driver_client: TestClient) -> None:
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+
+    response = driver_client.post(f"/api/v1/admin/operations/stale-trips/{trip_id}/expire", headers=admin_headers)
+
+    assert response.status_code == 409
+
+
+def test_passenger_service_alerts_returns_active_current_alerts(driver_client: TestClient, db_session: Session) -> None:
+    alert = service_alert(route_ids=["demo-philipsburg-maho-westbound"])
+    db_session.add(alert)
+    db_session.commit()
+
+    response = driver_client.get("/api/v1/service-alerts")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["alerts"]) == 1
+    assert body["alerts"][0]["title"] == "Route delay"
+    assert "driver_email" not in body["alerts"][0]
+
+
+def test_service_alerts_exclude_inactive_and_expired(driver_client: TestClient, db_session: Session) -> None:
+    db_session.add(service_alert(alert_id="inactive-alert", is_active=False))
+    db_session.add(service_alert(alert_id="expired-alert", starts_at=datetime.now(timezone.utc) - timedelta(hours=2), ends_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+    db_session.commit()
+
+    response = driver_client.get("/api/v1/service-alerts")
+
+    assert response.status_code == 200
+    assert response.json()["alerts"] == []
+
+
+def test_service_alert_route_filtering(driver_client: TestClient, db_session: Session) -> None:
+    db_session.add(service_alert(route_ids=["demo-philipsburg-maho-westbound"]))
+    db_session.commit()
+
+    matching = driver_client.get("/api/v1/service-alerts?route_id=demo-philipsburg-maho-westbound")
+    nonmatching = driver_client.get("/api/v1/service-alerts?route_id=demo-maho-philipsburg-eastbound")
+
+    assert len(matching.json()["alerts"]) == 1
+    assert nonmatching.json()["alerts"] == []
+
+
+def test_admin_can_create_and_edit_service_alert(driver_client: TestClient) -> None:
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    payload = {
+        "title": "Route advisory",
+        "message": "Expect short delays.",
+        "severity": "warning",
+        "affected_route_ids": ["demo-philipsburg-maho-westbound"],
+        "affected_route_group_ids": [],
+        "starts_at": datetime.now(timezone.utc).isoformat(),
+        "ends_at": None,
+        "is_active": True,
+    }
+
+    created = driver_client.post("/api/v1/admin/service-alerts", headers=admin_headers, json=payload)
+    alert_id = created.json()["id"]
+    updated = driver_client.patch("/api/v1/admin/service-alerts/" + alert_id, headers=admin_headers, json={"title": "Updated advisory"})
+
+    assert created.status_code == 200
+    assert updated.status_code == 200
+    assert updated.json()["title"] == "Updated advisory"
+
+
+def test_driver_and_passenger_cannot_use_admin_alert_endpoints(driver_client: TestClient) -> None:
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+
+    assert driver_client.get("/api/v1/admin/service-alerts", headers=passenger_headers).status_code == 403
+    assert driver_client.get("/api/v1/admin/service-alerts", headers=driver_headers).status_code == 403
+
+
+def test_invalid_service_alert_route_and_date_range_rejected(driver_client: TestClient) -> None:
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    base = {
+        "title": "Route advisory",
+        "message": "Expect short delays.",
+        "severity": "warning",
+        "affected_route_group_ids": [],
+        "starts_at": datetime.now(timezone.utc).isoformat(),
+        "ends_at": None,
+        "is_active": True,
+    }
+    invalid_route = {**base, "affected_route_ids": ["missing-route"]}
+    invalid_dates = {
+        **base,
+        "affected_route_ids": [],
+        "starts_at": datetime.now(timezone.utc).isoformat(),
+        "ends_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+    }
+
+    assert driver_client.post("/api/v1/admin/service-alerts", headers=admin_headers, json=invalid_route).status_code == 422
+    assert driver_client.post("/api/v1/admin/service-alerts", headers=admin_headers, json=invalid_dates).status_code == 422
+
+
+def test_admin_trip_list_requires_admin_and_shows_active_trip(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("trip-list")]).status_code == 200
+
+    assert driver_client.get("/api/v1/admin/operations/trips").status_code == 401
+    assert driver_client.get("/api/v1/admin/operations/trips", headers=passenger_headers).status_code == 403
+    response = driver_client.get("/api/v1/admin/operations/trips?status=active", headers=admin_headers)
+
+    assert response.status_code == 200
+    trip = response.json()["trips"][0]
+    assert trip["trip_id"] == trip_id
+    assert trip["vehicle_code"] == "BUS 204"
+    assert trip["freshness_status"] in {"fresh", "delayed"}
+    assert "driver_email" not in trip
+
+
+def test_admin_trip_list_classifies_stale_and_excludes_ended_from_active(driver_client: TestClient, db_session: Session, settings: Settings) -> None:
+    settings.trip_stale_warning_seconds = 60
+    settings.trip_auto_expire_seconds = 120
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    trip = db_session.get(DriverTrip, trip_id)
+    trip.started_at = datetime.now(timezone.utc) - timedelta(seconds=90)
+    db_session.commit()
+
+    stale = driver_client.get("/api/v1/admin/operations/trips?status=stale", headers=admin_headers)
+    assert stale.status_code == 200
+    assert stale.json()["trips"][0]["freshness_status"] == "stale"
+
+    trip.status = DriverTripStatus.ended
+    trip.ended_at = datetime.now(timezone.utc)
+    db_session.commit()
+    active = driver_client.get("/api/v1/admin/operations/trips?status=active", headers=admin_headers)
+    assert active.json()["trips"] == []
+
+
+def test_driver_operational_status_updates_live_vehicle_response(driver_client: TestClient) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert upload_locations(driver_client, driver_headers, trip_id, [location_event("status-live")]).status_code == 200
+
+    response = driver_client.patch(
+        f"/api/v1/driver/trips/{trip_id}/operational-status",
+        headers=driver_headers,
+        json={"status": "delayed", "passenger_note": "Traffic near Simpson Bay"},
+    )
+    live = driver_client.get("/api/v1/live-vehicles").json()["vehicles"][0]
+
+    assert response.status_code == 200
+    assert response.json()["operational_status"] == "delayed"
+    assert live["operational_status"] == "delayed"
+    assert live["passenger_note"] == "Traffic near Simpson Bay"
+    assert "driver_user_id" not in live
+
+
+def test_operational_status_rejects_invalid_other_driver_and_ended_trip(driver_client: TestClient, db_session: Session) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    trip_id = start_trip(driver_client, driver_headers).json()["id"]
+
+    passenger = db_session.scalar(select(User).where(User.email == "passenger.dev@sxmlivebus.local"))
+    passenger.role = UserRole.driver
+    db_session.commit()
+
+    assert driver_client.patch(
+        f"/api/v1/driver/trips/{trip_id}/operational-status",
+        headers=passenger_headers,
+        json={"status": "full"},
+    ).status_code == 403
+    assert driver_client.patch(
+        f"/api/v1/driver/trips/{trip_id}/operational-status",
+        headers=driver_headers,
+        json={"status": "not_real"},
+    ).status_code == 422
+
+    assert driver_client.post(f"/api/v1/driver/trips/{trip_id}/end", headers=driver_headers, json={}).status_code == 200
+    assert driver_client.patch(
+        f"/api/v1/driver/trips/{trip_id}/operational-status",
+        headers=driver_headers,
+        json={"status": "full"},
+    ).status_code == 400
+
+
+def test_new_trip_defaults_to_in_service_and_old_note_does_not_carry(driver_client: TestClient, db_session: Session) -> None:
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+    first_trip_id = start_trip(driver_client, driver_headers).json()["id"]
+    assert driver_client.patch(
+        f"/api/v1/driver/trips/{first_trip_id}/operational-status",
+        headers=driver_headers,
+        json={"status": "full", "passenger_note": "First note"},
+    ).status_code == 200
+    assert driver_client.post(f"/api/v1/driver/trips/{first_trip_id}/end", headers=driver_headers, json={}).status_code == 200
+
+    second = start_trip(driver_client, driver_headers).json()
+    assert second["operational_status"] == DriverOperationalStatus.in_service.value
+    assert second["passenger_note"] is None
+
+
+def test_valid_unauthenticated_passenger_report_and_admin_review(driver_client: TestClient, db_session: Session) -> None:
+    payload = {
+        "category": "missing_bus",
+        "description": "The listed bus never arrived.",
+        "route_id": "demo-philipsburg-maho-westbound",
+        "source": "active_journey",
+        "app_environment": "localDevelopment",
+    }
+    submitted = driver_client.post("/api/v1/passenger-reports", json=payload)
+    admin_headers = login_header(driver_client, "admin.dev@sxmlivebus.local")
+    listed = driver_client.get("/api/v1/admin/passenger-reports?status=new", headers=admin_headers)
+    report_id = submitted.json()["id"]
+    updated = driver_client.patch(
+        f"/api/v1/admin/passenger-reports/{report_id}",
+        headers=admin_headers,
+        json={"status": "reviewing", "admin_note": "Checking live vehicle history."},
+    )
+
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "received"
+    assert db_session.get(PassengerReport, report_id) is not None
+    assert listed.status_code == 200
+    assert listed.json()["reports"][0]["id"] == report_id
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "reviewing"
+    assert updated.json()["description"] == payload["description"]
+
+
+def test_passenger_report_validation_and_admin_authorization(driver_client: TestClient) -> None:
+    passenger_headers = login_header(driver_client, "passenger.dev@sxmlivebus.local")
+    driver_headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
+
+    assert driver_client.post("/api/v1/passenger-reports", json={"category": "bad", "description": "abc"}).status_code == 422
+    assert driver_client.post("/api/v1/passenger-reports", json={"category": "other", "description": "x" * 1001}).status_code == 422
+    assert driver_client.post(
+        "/api/v1/passenger-reports",
+        json={"category": "other", "description": "Need help", "contact_email": "not-an-email", "contact_consent": True},
+    ).status_code == 422
+    assert driver_client.get("/api/v1/admin/passenger-reports", headers=passenger_headers).status_code == 403
+    assert driver_client.get("/api/v1/admin/passenger-reports", headers=driver_headers).status_code == 403
+
+
 def login_header(client: TestClient, email: str) -> dict[str, str]:
     return auth_header(login(client, email).json()["access_token"])
 
@@ -535,8 +1091,42 @@ def location_event(
     }
 
 
+def service_alert(
+    alert_id: str = "alert-1",
+    title: str = "Route delay",
+    message: str = "Expect short delays.",
+    severity: ServiceAlertSeverity = ServiceAlertSeverity.warning,
+    route_ids: list[str] | None = None,
+    route_group_ids: list[str] | None = None,
+    starts_at: datetime | None = None,
+    ends_at: datetime | None = None,
+    is_active: bool = True,
+) -> ServiceAlert:
+    now = datetime.now(timezone.utc)
+    return ServiceAlert(
+        id=alert_id,
+        title=title,
+        message=message,
+        severity=severity,
+        affected_route_ids=route_ids or [],
+        affected_route_group_ids=route_group_ids or [],
+        starts_at=starts_at or now - timedelta(minutes=5),
+        ends_at=ends_at,
+        is_active=is_active,
+    )
+
+
 def seed_test_network(db: Session) -> None:
-    data_root = Path("/demo-data")
+    data_root = Path(
+        os.getenv(
+            "DEMO_DATA_ROOT",
+            str(
+                Path(__file__).resolve().parents[3]
+                / "SXM Bus Tracker"
+                / "Resources"
+            ),
+        )
+    )
     routes_data = json.loads((data_root / "sxm_bus_routes.geojson").read_text())
     pickups_data = json.loads((data_root / "sxm_pickup_points.geojson").read_text())
     transfers_data = json.loads((data_root / "sxm_route_transfers.json").read_text())
@@ -568,7 +1158,17 @@ def seed_test_network(db: Session) -> None:
         p = feature["properties"]
         if db.get(PickupPoint, p["pickup_point_id"]) is None:
             longitude, latitude = feature["geometry"]["coordinates"]
-            db.add(PickupPoint(id=p["pickup_point_id"], name=p["name"], landmark=p["landmark"], latitude=latitude, longitude=longitude, direction=p["direction"], route_ids=p["route_ids"], route_group_ids=p["route_group_ids"], destination_id=None, sequence=sequence, is_official_stop=p["is_official_stop"], is_accessible=p["is_accessible"], is_active=p["active"], demo_note="test demo"))
+            db.add(PickupPoint(
+                id=p["pickup_point_id"], name=p["name"], landmark=p["landmark"],
+                side_of_road=p.get("side_of_road", "unknown"),
+                boarding_landmark=p.get("boarding_landmark"),
+                boarding_instructions=p.get("boarding_instructions"),
+                safety_note=p.get("safety_note"),
+                latitude=latitude, longitude=longitude, direction=p["direction"],
+                route_ids=p["route_ids"], route_group_ids=p["route_group_ids"],
+                destination_id=None, sequence=sequence, is_official_stop=p["is_official_stop"],
+                is_accessible=p["is_accessible"], is_active=p["active"], demo_note="test demo",
+            ))
     db.flush()
     for item in transfers_data:
         if db.get(RouteTransfer, item["id"]) is None:

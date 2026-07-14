@@ -1,0 +1,14 @@
+[project]
+name = "sxmlivebus-backend"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["app/tests"]
+pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+exclude = ["alembic*"]
