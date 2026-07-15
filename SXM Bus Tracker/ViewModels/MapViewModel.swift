@@ -50,6 +50,11 @@ final class MapViewModel: ObservableObject {
     @Published private(set) var networkSource: TransitNetworkSource = .bundled
     @Published private(set) var networkLastUpdatedAt: Date?
     @Published private(set) var networkErrorMessage: String?
+    @Published private(set) var favoriteDestinationIDs: [String] = []
+    @Published private(set) var favoriteRouteIDs: [String] = []
+    @Published private(set) var recentDestinationIDs: [String] = []
+    @Published private(set) var activePassengerJourney: PassengerJourney?
+    @Published private(set) var walkingRouteToPickup: WalkingRoute?
     
     private(set) var destinationCatalog: DestinationCatalog
     private var routeRecommendationService: RouteRecommendationService
@@ -60,6 +65,8 @@ final class MapViewModel: ObservableObject {
     private var lastNearestCalculationRouteID: String?
     private var lastRecommendationLocation: CLLocation?
     private var lastRecommendationVehicleSignature: String?
+    private let passengerPreferencesStore: PassengerPreferencesStore
+    private let passengerJourneyStore: PassengerJourneyStore
     
     var selectedRouteID: String? {
         selectedRoute?.routeID
@@ -82,7 +89,7 @@ final class MapViewModel: ObservableObject {
     }
     
     var hasActiveTrip: Bool {
-        selectedRecommendation != nil
+        selectedRecommendation != nil || activePassengerJourney != nil
     }
     
     var activeJourneyLeg: RouteRecommendationLeg? {
@@ -126,9 +133,13 @@ final class MapViewModel: ObservableObject {
         self.destinationCatalog = destinationCatalog ?? DestinationCatalog()
         self.routeRecommendationService = routeRecommendationService ?? RouteRecommendationService(routeGeometries: bundledGeometries)
         self.routeGeometries = bundledGeometries
+        self.passengerPreferencesStore = PassengerPreferencesStore()
+        self.passengerJourneyStore = PassengerJourneyStore()
         availableRoutes = Self.loadBundledRoutes()
         pickupPoints = Self.loadBundledPickupPoints()
+        loadPassengerPreferences()
         updateVisiblePickupPoints()
+        restorePassengerJourneyIfPossible()
     }
 
     func applyNetworkResult(_ result: TransitNetworkResult) {
@@ -155,6 +166,7 @@ final class MapViewModel: ObservableObject {
         updateVisiblePickupPoints()
         recalculateNearestPickupPoint(force: true)
         if selectedDestination != nil { calculateRecommendations() }
+        prunePassengerPreferences()
     }
     
     func requestCenterOnUser() {
@@ -168,6 +180,23 @@ final class MapViewModel: ObservableObject {
     func selectManualRoute(_ route: BusRoute) {
         clearTripStateKeepingManualRoute()
         selectedRoute = route
+    }
+    
+    func toggleFavoriteRoute(_ route: BusRoute) {
+        if favoriteRouteIDs.contains(route.routeID) {
+            favoriteRouteIDs.removeAll { $0 == route.routeID }
+        } else {
+            favoriteRouteIDs.insert(route.routeID, at: 0)
+        }
+        savePassengerPreferences()
+    }
+    
+    func isFavoriteRoute(_ route: BusRoute) -> Bool {
+        favoriteRouteIDs.contains(route.routeID)
+    }
+    
+    var favoriteRoutes: [BusRoute] {
+        favoriteRouteIDs.compactMap { routeID in availableRoutes.first { $0.routeID == routeID && $0.isActive } }
     }
     
     func reverseSelectedRoute() {
@@ -185,6 +214,7 @@ final class MapViewModel: ObservableObject {
     
     func updateNearestPickupPoint(passengerLocation: CLLocation?) {
         latestPassengerLocation = passengerLocation
+        refreshWalkingRouteToPickup()
         recalculateNearestPickupPoint(force: false)
         refreshRecommendationIfNeeded()
     }
@@ -192,6 +222,11 @@ final class MapViewModel: ObservableObject {
     func updateLiveVehicles(_ vehicles: [LiveVehicle]) {
         latestLiveVehicles = vehicles
         lastLiveVehicleUpdateTime = Date()
+        if let selectedVehicle,
+           !vehicles.contains(where: { $0.id == selectedVehicle.id }) {
+            self.selectedVehicle = nil
+        }
+        refreshPassengerJourneyWithLiveVehicles()
         recalculateETA()
         refreshRecommendationIfNeeded(vehicleOnly: true)
     }
@@ -213,11 +248,38 @@ final class MapViewModel: ObservableObject {
     
     func selectDestination(_ destination: Destination) {
         selectedDestination = destination
+        recordRecentDestination(destination)
         destinationSearchText = ""
         isDestinationSearchPresented = false
         calculateRecommendations()
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
+    }
+    
+    func toggleFavoriteDestination(_ destination: Destination) {
+        if favoriteDestinationIDs.contains(destination.id) {
+            favoriteDestinationIDs.removeAll { $0 == destination.id }
+        } else {
+            favoriteDestinationIDs.insert(destination.id, at: 0)
+        }
+        savePassengerPreferences()
+    }
+    
+    func isFavoriteDestination(_ destination: Destination) -> Bool {
+        favoriteDestinationIDs.contains(destination.id)
+    }
+    
+    var favoriteDestinations: [Destination] {
+        favoriteDestinationIDs.compactMap { destinationCatalog.destination(withID: $0) }
+    }
+    
+    var recentDestinations: [Destination] {
+        recentDestinationIDs.compactMap { destinationCatalog.destination(withID: $0) }
+    }
+    
+    func clearRecentDestinations() {
+        recentDestinationIDs = []
+        savePassengerPreferences()
     }
     
     func calculateRecommendations() {
@@ -248,7 +310,9 @@ final class MapViewModel: ObservableObject {
         selectedVehicle = nil
         isRouteRecommendationsPresented = false
         tripSelectionState = .activeTrip
+        startPassengerJourney(from: recommendation)
         recalculateETA()
+        refreshWalkingRouteToPickup()
         fitTripRequestID = UUID()
     }
     
@@ -286,6 +350,87 @@ final class MapViewModel: ObservableObject {
     }
     
     func clearJourney() {
+        cancelActivePassengerJourney()
+    }
+    
+    var eligibleJourneyVehicles: [LiveVehicle] {
+        guard let activeLeg = activeJourneyLeg else {
+            return []
+        }
+        return latestLiveVehicles
+            .filter { $0.routeID == activeLeg.routeID && $0.isEligibleForNewBoarding }
+            .sorted { first, second in first.lastSeenAt > second.lastSeenAt }
+    }
+    
+    var suggestedJourneyVehicle: LiveVehicle? {
+        if let approachingVehicle,
+           eligibleJourneyVehicles.contains(where: { $0.id == approachingVehicle.id }) {
+            return approachingVehicle
+        }
+        return eligibleJourneyVehicles.first
+    }
+    
+    func selectJourneyVehicle(_ vehicle: LiveVehicle) {
+        guard var journey = activePassengerJourney,
+              eligibleJourneyVehicles.contains(where: { $0.id == vehicle.id }) else {
+            return
+        }
+        selectedVehicle = vehicle
+        journey.selectedVehicleID = vehicle.id
+        journey.state = .busApproaching
+        journey.lastKnownETASeconds = estimatedArrivalSeconds
+        journey.updatedAt = Date()
+        activePassengerJourney = journey
+        passengerJourneyStore.save(journey)
+    }
+    
+    func performPassengerJourneyPrimaryAction() {
+        guard var journey = activePassengerJourney else {
+            return
+        }
+        switch journey.state {
+        case .headingToPickup:
+            journey.state = .waitingAtPickup
+        case .waitingAtPickup:
+            if let vehicle = suggestedJourneyVehicle {
+                selectedVehicle = vehicle
+                journey.selectedVehicleID = vehicle.id
+                journey.state = .busApproaching
+            }
+        case .busApproaching:
+            journey.state = .riding
+        case .riding:
+            if journey.currentLegIndex < journey.totalLegCount {
+                journey.state = .transferRequired
+            } else {
+                journey.state = .approachingDestination
+            }
+        case .transferRequired:
+            journey.currentLegIndex += 1
+            activeJourneyLegIndex = journey.currentLegIndex
+            applyActiveJourneyLeg()
+            selectedVehicle = nil
+            journey.selectedVehicleID = nil
+            journey.state = .waitingAtPickup
+        case .approachingDestination:
+            journey.state = .completed
+        case .completed, .cancelled:
+            break
+        }
+        journey.lastKnownETASeconds = estimatedArrivalSeconds
+        journey.updatedAt = Date()
+        activePassengerJourney = journey
+        refreshWalkingRouteToPickup()
+        persistOrClearCompletedPassengerJourney(journey)
+    }
+    
+    func cancelActivePassengerJourney() {
+        if var journey = activePassengerJourney {
+            journey.state = .cancelled
+            journey.updatedAt = Date()
+            activePassengerJourney = journey
+        }
+        passengerJourneyStore.clear()
         clearTrip()
     }
     
@@ -308,6 +453,9 @@ final class MapViewModel: ObservableObject {
         tripSelectionState = .none
         lastRecommendationLocation = nil
         lastRecommendationVehicleSignature = nil
+        activePassengerJourney = nil
+        walkingRouteToPickup = nil
+        passengerJourneyStore.clear()
     }
     
     private func clearTripStateKeepingManualRoute() {
@@ -324,6 +472,51 @@ final class MapViewModel: ObservableObject {
         tripSelectionState = .none
         lastRecommendationLocation = nil
         lastRecommendationVehicleSignature = nil
+        walkingRouteToPickup = nil
+    }
+    
+    private func recordRecentDestination(_ destination: Destination) {
+        guard destination.isAvailable else {
+            return
+        }
+        recentDestinationIDs.removeAll { $0 == destination.id }
+        recentDestinationIDs.insert(destination.id, at: 0)
+        recentDestinationIDs = Array(recentDestinationIDs.prefix(8))
+        savePassengerPreferences()
+    }
+    
+    private func loadPassengerPreferences() {
+        let preferences = passengerPreferencesStore.load()
+        favoriteDestinationIDs = preferences.favoriteDestinationIDs
+        favoriteRouteIDs = preferences.favoriteRouteIDs
+        recentDestinationIDs = preferences.recentDestinationIDs
+        prunePassengerPreferences()
+    }
+    
+    private func savePassengerPreferences() {
+        passengerPreferencesStore.save(
+            PassengerPreferences(
+                favoriteDestinationIDs: favoriteDestinationIDs,
+                favoriteRouteIDs: favoriteRouteIDs,
+                recentDestinationIDs: recentDestinationIDs
+            )
+        )
+    }
+    
+    private func prunePassengerPreferences() {
+        let destinationIDs = Set(destinationCatalog.destinations.map(\.id))
+        let routeIDs = Set(availableRoutes.map(\.routeID))
+        let prunedFavoriteDestinationIDs = favoriteDestinationIDs.filter { destinationIDs.contains($0) }
+        let prunedFavoriteRouteIDs = favoriteRouteIDs.filter { routeIDs.contains($0) }
+        let prunedRecentDestinationIDs = recentDestinationIDs.filter { destinationIDs.contains($0) }
+        if prunedFavoriteDestinationIDs != favoriteDestinationIDs ||
+            prunedFavoriteRouteIDs != favoriteRouteIDs ||
+            prunedRecentDestinationIDs != recentDestinationIDs {
+            favoriteDestinationIDs = prunedFavoriteDestinationIDs
+            favoriteRouteIDs = prunedFavoriteRouteIDs
+            recentDestinationIDs = prunedRecentDestinationIDs
+            savePassengerPreferences()
+        }
     }
     
     func showRouteOptionsAgain() {
@@ -365,6 +558,80 @@ final class MapViewModel: ObservableObject {
         }
     }
     
+    private func startPassengerJourney(from recommendation: RouteRecommendation) {
+        let journey = PassengerJourney(
+            id: UUID().uuidString,
+            destinationID: recommendation.destination.id,
+            destinationDisplayName: recommendation.destination.displayName,
+            selectedRouteIDs: recommendation.legs.map(\.routeID),
+            selectedRouteDirections: recommendation.legs.map(\.direction),
+            recommendedPickupID: recommendation.legs.first?.boardingPickupPoint.id,
+            transferPickupID: recommendation.transferDeparturePickupPoint?.id,
+            destinationLatitude: recommendation.destination.coordinate?.latitude,
+            destinationLongitude: recommendation.destination.coordinate?.longitude,
+            selectedVehicleID: nil,
+            state: .headingToPickup,
+            createdAt: Date(),
+            updatedAt: Date(),
+            currentLegIndex: 1,
+            totalLegCount: recommendation.legs.count,
+            lastKnownETASeconds: recommendation.nearestVehicleETA?.estimatedArrivalSeconds,
+            restoredFromPersistence: false
+        )
+        activePassengerJourney = journey
+        passengerJourneyStore.save(journey)
+    }
+    
+    private func restorePassengerJourneyIfPossible() {
+        guard var journey = passengerJourneyStore.load(),
+              !journey.state.isTerminal,
+              destinationCatalog.destination(withID: journey.destinationID) != nil,
+              journey.selectedRouteIDs.allSatisfy({ routeID in availableRoutes.contains { $0.routeID == routeID && $0.isActive } }),
+              journey.recommendedPickupID.map({ pickupID in pickupPoints.contains { $0.id == pickupID && $0.isActive } }) ?? true else {
+            passengerJourneyStore.clear()
+            return
+        }
+        journey.restoredFromPersistence = true
+        activePassengerJourney = journey
+        selectedDestination = destinationCatalog.destination(withID: journey.destinationID)
+        selectedRoute = journey.selectedRouteIDs.first.flatMap { routeID in availableRoutes.first { $0.routeID == routeID } }
+        selectedPickupPoint = journey.recommendedPickupID.flatMap { pickupID in pickupPoints.first { $0.id == pickupID } }
+        activeJourneyLegIndex = journey.currentLegIndex
+        tripSelectionState = .activeTrip
+        refreshWalkingRouteToPickup()
+    }
+    
+    private func refreshPassengerJourneyWithLiveVehicles() {
+        guard var journey = activePassengerJourney else {
+            return
+        }
+        if let selectedVehicleID = journey.selectedVehicleID,
+           let liveVehicle = latestLiveVehicles.first(where: { $0.id == selectedVehicleID }) {
+            selectedVehicle = liveVehicle
+            if journey.state == .waitingAtPickup {
+                journey.state = .busApproaching
+                journey.updatedAt = Date()
+            }
+        } else if journey.selectedVehicleID != nil,
+                  journey.state != .riding {
+            journey.selectedVehicleID = nil
+            selectedVehicle = nil
+            journey.updatedAt = Date()
+        }
+        journey.lastKnownETASeconds = estimatedArrivalSeconds
+        activePassengerJourney = journey
+        refreshWalkingRouteToPickup()
+        passengerJourneyStore.save(journey)
+    }
+    
+    private func persistOrClearCompletedPassengerJourney(_ journey: PassengerJourney) {
+        if journey.state.isTerminal {
+            passengerJourneyStore.clear()
+        } else {
+            passengerJourneyStore.save(journey)
+        }
+    }
+    
     private func applyActiveJourneyLeg() {
         guard let selectedRecommendation,
               let activeLeg = selectedRecommendation.legs.first(where: { $0.legIndex == activeJourneyLegIndex }) ?? selectedRecommendation.legs.first else {
@@ -377,6 +644,22 @@ final class MapViewModel: ObservableObject {
         transferDeparturePickupPoint = selectedRecommendation.transferDeparturePickupPoint
         selectedPickupPoint = activeLeg.boardingPickupPoint
         recalculateETA()
+        refreshWalkingRouteToPickup()
+    }
+    
+    private func refreshWalkingRouteToPickup() {
+        guard activePassengerJourney?.state == .headingToPickup,
+              let passengerLocation = latestPassengerLocation,
+              let pickupPoint = activeJourneyLeg?.boardingPickupPoint ?? recommendedPickupPoint ?? selectedPickupPoint,
+              CLLocationCoordinate2DIsValid(passengerLocation.coordinate) else {
+            walkingRouteToPickup = nil
+            return
+        }
+        
+        walkingRouteToPickup = WalkingDirectionsFactory.fallbackRoute(
+            from: passengerLocation.coordinate,
+            to: pickupPoint
+        )
     }
     
     private func recalculateNearestPickupPoint(force: Bool) {
@@ -457,7 +740,7 @@ final class MapViewModel: ObservableObject {
     private var recommendationVehicleSignature: String {
         latestLiveVehicles
             .map { vehicle in
-                "\(vehicle.id):\(vehicle.routeID):\(vehicle.lastSeenAt.timeIntervalSince1970):\(vehicle.latitude):\(vehicle.longitude)"
+                "\(vehicle.id):\(vehicle.routeID):\(vehicle.lastSeenAt.timeIntervalSince1970):\(vehicle.latitude):\(vehicle.longitude):\(vehicle.operationalStatus.rawValue)"
             }
             .joined(separator: "|")
     }
@@ -701,5 +984,127 @@ final class MapViewModel: ObservableObject {
         }
         
         return nil
+    }
+}
+
+struct PassengerPreferences: Codable, Equatable {
+    var favoriteDestinationIDs: [String] = []
+    var favoriteRouteIDs: [String] = []
+    var recentDestinationIDs: [String] = []
+}
+
+struct PassengerPreferencesStore {
+    private let key: String
+    private let defaults: UserDefaults
+    
+    init(key: String = "SXMLiveBus.PassengerPreferences.v1", defaults: UserDefaults = .standard) {
+        self.key = key
+        self.defaults = defaults
+    }
+    
+    func load() -> PassengerPreferences {
+        guard let data = defaults.data(forKey: key),
+              let preferences = try? JSONDecoder().decode(PassengerPreferences.self, from: data) else {
+            return PassengerPreferences()
+        }
+        return preferences
+    }
+    
+    func save(_ preferences: PassengerPreferences) {
+        guard let data = try? JSONEncoder().encode(preferences) else {
+            return
+        }
+        defaults.set(data, forKey: key)
+    }
+}
+
+enum PassengerJourneyState: String, Codable, CaseIterable, Identifiable {
+    case headingToPickup = "heading_to_pickup"
+    case waitingAtPickup = "waiting_at_pickup"
+    case busApproaching = "bus_approaching"
+    case riding
+    case transferRequired = "transfer_required"
+    case approachingDestination = "approaching_destination"
+    case completed
+    case cancelled
+    
+    var id: String { rawValue }
+    
+    var displayName: String {
+        switch self {
+        case .headingToPickup: return "Heading to pickup"
+        case .waitingAtPickup: return "Waiting at pickup"
+        case .busApproaching: return "Bus approaching"
+        case .riding: return "Riding"
+        case .transferRequired: return "Transfer required"
+        case .approachingDestination: return "Approaching destination"
+        case .completed: return "Completed"
+        case .cancelled: return "Cancelled"
+        }
+    }
+    
+    var primaryActionTitle: String {
+        switch self {
+        case .headingToPickup: return "I'm at the pickup area"
+        case .waitingAtPickup: return "Select approaching bus"
+        case .busApproaching: return "I boarded this bus"
+        case .riding: return "I got off"
+        case .transferRequired: return "I reached the transfer point"
+        case .approachingDestination: return "Complete journey"
+        case .completed: return "Journey complete"
+        case .cancelled: return "Journey cancelled"
+        }
+    }
+    
+    var isTerminal: Bool {
+        self == .completed || self == .cancelled
+    }
+}
+
+struct PassengerJourney: Identifiable, Codable, Equatable {
+    let id: String
+    let destinationID: String
+    let destinationDisplayName: String
+    let selectedRouteIDs: [String]
+    let selectedRouteDirections: [String]
+    let recommendedPickupID: String?
+    let transferPickupID: String?
+    let destinationLatitude: Double?
+    let destinationLongitude: Double?
+    var selectedVehicleID: String?
+    var state: PassengerJourneyState
+    let createdAt: Date
+    var updatedAt: Date
+    var currentLegIndex: Int
+    let totalLegCount: Int
+    var lastKnownETASeconds: TimeInterval?
+    var restoredFromPersistence: Bool
+}
+
+struct PassengerJourneyStore {
+    private let key: String
+    private let defaults: UserDefaults
+    
+    init(key: String = "SXMLiveBus.ActivePassengerJourney.v1", defaults: UserDefaults = .standard) {
+        self.key = key
+        self.defaults = defaults
+    }
+    
+    func load() -> PassengerJourney? {
+        guard let data = defaults.data(forKey: key) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(PassengerJourney.self, from: data)
+    }
+    
+    func save(_ journey: PassengerJourney) {
+        guard let data = try? JSONEncoder().encode(journey) else {
+            return
+        }
+        defaults.set(data, forKey: key)
+    }
+    
+    func clear() {
+        defaults.removeObject(forKey: key)
     }
 }

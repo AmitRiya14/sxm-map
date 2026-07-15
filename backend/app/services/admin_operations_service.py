@@ -9,7 +9,7 @@ from app.config import Settings
 from app.models.driver_trip import DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
 from app.models.transit_network import Route
 from app.models.user import User, UserRole
-from app.schemas.admin import AdminOperationsSummaryDTO, ExpireStaleTripResponseDTO
+from app.schemas.admin import AdminOperationsSummaryDTO, AdminTripsResponseDTO, AdminTripSummaryDTO, ExpireStaleTripResponseDTO
 from app.services.auth_service import AuthService
 from app.services.live_vehicle_service import LiveVehicleService
 from app.services.stale_trip_service import StaleTripService
@@ -49,17 +49,34 @@ class AdminOperationsService:
             reason="stale_timeout" if expired else "already_inactive",
         )
 
+    def trips(self, status_filter: str | None = None, vehicle_id: str | None = None, route_id: str | None = None) -> AdminTripsResponseDTO:
+        now = datetime.now(timezone.utc)
+        statement = select(DriverTrip).order_by(DriverTrip.started_at.desc()).limit(100)
+        if vehicle_id:
+            statement = statement.where(DriverTrip.vehicle_id == vehicle_id)
+        if route_id:
+            statement = statement.where(DriverTrip.route_id == route_id)
+        trips = self.db.scalars(statement).all()
+        summaries = [self._trip_summary(trip, now) for trip in trips]
+        if status_filter == "active":
+            summaries = [item for item in summaries if item.status == "active"]
+        elif status_filter == "stale":
+            summaries = [item for item in summaries if item.freshness_status == "stale"]
+        return AdminTripsResponseDTO(trips=summaries)
+
     def _vehicles_missing_recent_updates_count(self, now: datetime) -> int:
         active_vehicles = self.db.scalars(select(Vehicle).where(Vehicle.is_active.is_(True))).all()
         live_cutoff = now - timedelta(seconds=self.settings.live_vehicle_max_age_seconds)
-        missing = 0
-        for vehicle in active_vehicles:
-            latest_received_at = self.db.scalar(
-                select(func.max(VehicleLocation.received_at)).where(VehicleLocation.vehicle_id == vehicle.id)
-            )
-            if latest_received_at is None or self._utc(latest_received_at) < live_cutoff:
-                missing += 1
-        return missing
+        latest_rows = self.db.execute(
+            select(VehicleLocation.vehicle_id, func.max(VehicleLocation.received_at))
+            .group_by(VehicleLocation.vehicle_id)
+        ).all()
+        latest_by_vehicle_id = {vehicle_id: received_at for vehicle_id, received_at in latest_rows}
+        return sum(
+            1
+            for vehicle in active_vehicles
+            if latest_by_vehicle_id.get(vehicle.id) is None or self._utc(latest_by_vehicle_id[vehicle.id]) < live_cutoff
+        )
 
     def _database_reachable(self) -> bool:
         try:
@@ -71,6 +88,47 @@ class AdminOperationsService:
     def _count(self, statement) -> int:
         value = self.db.scalar(statement)
         return int(value or 0)
+
+    def _trip_summary(self, trip: DriverTrip, now: datetime) -> AdminTripSummaryDTO:
+        server_last_received_at = self.db.scalar(
+            select(func.max(VehicleLocation.received_at)).where(VehicleLocation.trip_id == trip.id)
+        )
+        age_seconds: int | None = None
+        if server_last_received_at is not None:
+            age_seconds = max(0, int((now - self._utc(server_last_received_at)).total_seconds()))
+        freshness = self._freshness_status(trip, age_seconds)
+        return AdminTripSummaryDTO(
+            trip_id=trip.id,
+            vehicle_id=trip.vehicle_id,
+            vehicle_code=trip.vehicle.vehicle_code if trip.vehicle else trip.vehicle_id,
+            route_id=trip.route_id,
+            route_display_name=trip.route.display_name if trip.route else trip.route_id,
+            status=trip.status.value,
+            freshness_status=freshness,
+            started_at=trip.started_at,
+            ended_at=trip.ended_at,
+            last_location_at=trip.last_location_at,
+            server_last_received_at=server_last_received_at,
+            location_age_seconds=age_seconds,
+            visible_to_passengers=trip.status == DriverTripStatus.active and freshness in {"fresh", "delayed"},
+            expiration_allowed=trip.status == DriverTripStatus.active and freshness == "stale",
+            driver_display_identifier=trip.driver.display_name if trip.driver else None,
+        )
+
+    def _freshness_status(self, trip: DriverTrip, age_seconds: int | None) -> str:
+        if trip.status != DriverTripStatus.active:
+            return "ended"
+        if age_seconds is None:
+            age = int((datetime.now(timezone.utc) - self._utc(trip.started_at)).total_seconds())
+        else:
+            age = age_seconds
+        if age >= self.settings.trip_auto_expire_seconds:
+            return "stale"
+        if age >= self.settings.trip_stale_warning_seconds:
+            return "stale"
+        if age >= self.settings.live_vehicle_max_age_seconds:
+            return "delayed"
+        return "fresh"
 
     def _admin_user(self) -> User:
         try:

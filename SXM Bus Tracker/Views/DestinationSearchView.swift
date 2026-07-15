@@ -8,8 +8,26 @@ struct DestinationSearchView: View {
         NavigationView {
             List {
                 if viewModel.destinationSearchText.isEmpty {
+                    if !viewModel.favoriteDestinations.isEmpty {
+                        Section("Favorite Destinations") {
+                            destinationRows(for: viewModel.favoriteDestinations)
+                        }
+                    }
+                    
+                    if !viewModel.recentDestinations.isEmpty {
+                        Section {
+                            destinationRows(for: viewModel.recentDestinations)
+                            Button("Clear Recents") {
+                                viewModel.clearRecentDestinations()
+                            }
+                            .font(.caption.weight(.semibold))
+                        } header: {
+                            Text("Recent Destinations")
+                        }
+                    }
+                    
                     Section("Available Destinations") {
-                        destinationRows
+                        destinationRows(for: viewModel.filteredDestinations)
                     }
                 } else if viewModel.filteredDestinations.isEmpty {
                     ContentUnavailableView(
@@ -19,7 +37,7 @@ struct DestinationSearchView: View {
                     )
                 } else {
                     Section("Destinations") {
-                        destinationRows
+                        destinationRows(for: viewModel.filteredDestinations)
                     }
                 }
             }
@@ -44,33 +62,43 @@ struct DestinationSearchView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
     
-    private var destinationRows: some View {
-        ForEach(viewModel.filteredDestinations) { destination in
-            Button {
-                viewModel.selectDestination(destination)
-                dismiss()
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(destination.name)
-                            .foregroundColor(.primary)
-                        Spacer()
-                        if !destination.isAvailable {
-                            Text("Unavailable")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(.secondary)
+    private func destinationRows(for destinations: [Destination]) -> some View {
+        ForEach(destinations) { destination in
+            HStack {
+                Button {
+                    viewModel.selectDestination(destination)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(destination.name)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            if !destination.isAvailable {
+                                Text("Unavailable")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.secondary)
+                            }
                         }
+                        
+                        Text(destination.description ?? destination.unavailableReason ?? "Demo destination")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    
-                    Text(destination.description ?? destination.unavailableReason ?? "Demo destination")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 4)
+                .disabled(!destination.isAvailable)
+                .accessibilityLabel(accessibilityLabel(for: destination))
+                
+                Button {
+                    viewModel.toggleFavoriteDestination(destination)
+                } label: {
+                    Image(systemName: viewModel.isFavoriteDestination(destination) ? "star.fill" : "star")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(viewModel.isFavoriteDestination(destination) ? "Remove favorite destination" : "Save favorite destination")
             }
-            .disabled(!destination.isAvailable)
-            .accessibilityLabel(accessibilityLabel(for: destination))
+            .padding(.vertical, 4)
         }
     }
     

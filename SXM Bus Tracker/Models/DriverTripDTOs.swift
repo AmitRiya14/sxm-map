@@ -65,6 +65,9 @@ struct DriverTripDTO: Codable, Equatable {
     let startedAt: Date
     let endedAt: Date?
     let lastLocationAt: Date?
+    let operationalStatus: DriverOperationalStatus?
+    let passengerNote: String?
+    let operationalStatusUpdatedAt: Date?
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -75,6 +78,9 @@ struct DriverTripDTO: Codable, Equatable {
         case startedAt = "started_at"
         case endedAt = "ended_at"
         case lastLocationAt = "last_location_at"
+        case operationalStatus = "operational_status"
+        case passengerNote = "passenger_note"
+        case operationalStatusUpdatedAt = "operational_status_updated_at"
     }
     
     func session(driver: DriverProfile) -> DriverTripSession {
@@ -85,7 +91,10 @@ struct DriverTripDTO: Codable, Equatable {
             route: route.route,
             startedAt: startedAt,
             endedAt: endedAt,
-            lastLocationAt: lastLocationAt
+            lastLocationAt: lastLocationAt,
+            operationalStatus: operationalStatus ?? .inService,
+            passengerNote: passengerNote,
+            operationalStatusUpdatedAt: operationalStatusUpdatedAt
         )
     }
 }
@@ -144,5 +153,15 @@ struct EndDriverTripRequestDTO: Codable, Equatable {
     
     enum CodingKeys: String, CodingKey {
         case finalLocation = "final_location"
+    }
+}
+
+struct DriverOperationalStatusUpdateRequestDTO: Codable, Equatable {
+    let status: DriverOperationalStatus
+    let passengerNote: String?
+    
+    enum CodingKeys: String, CodingKey {
+        case status
+        case passengerNote = "passenger_note"
     }
 }

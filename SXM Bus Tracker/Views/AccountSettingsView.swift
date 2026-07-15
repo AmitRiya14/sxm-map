@@ -5,13 +5,13 @@ struct AccountSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     let roleChangeNote: String?
     let requiresLeaveConfirmation: Bool
-    let onPrepareToLeaveRole: () -> Void
+    let onPrepareToLeaveRole: () async -> Void
     @State private var pendingAction: PendingAccountAction?
     
     init(
         roleChangeNote: String? = nil,
         requiresLeaveConfirmation: Bool = false,
-        onPrepareToLeaveRole: @escaping () -> Void = {}
+        onPrepareToLeaveRole: @escaping () async -> Void = {}
     ) {
         self.roleChangeNote = roleChangeNote
         self.requiresLeaveConfirmation = requiresLeaveConfirmation
@@ -61,7 +61,7 @@ struct AccountSettingsView: View {
             }
             .navigationTitle("Settings")
             .confirmationDialog(
-                "End active demo trip?",
+                "End active trip?",
                 isPresented: pendingActionBinding,
                 titleVisibility: .visible
             ) {
@@ -75,7 +75,7 @@ struct AccountSettingsView: View {
                     pendingAction = nil
                 }
             } message: {
-                Text("Changing accounts or signing out will stop the local simulated driver updates.")
+                Text("Changing accounts or signing out will stop Driver tracking for the active trip.")
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -107,8 +107,8 @@ struct AccountSettingsView: View {
     }
     
     private func perform(_ action: PendingAccountAction) {
-        onPrepareToLeaveRole()
         Task {
+            await onPrepareToLeaveRole()
             switch action {
             case .signOut:
                 await session.signOut()

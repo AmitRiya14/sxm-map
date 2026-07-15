@@ -14,6 +14,14 @@ class DriverTripStatus(str, enum.Enum):
     cancelled = "cancelled"
 
 
+class DriverOperationalStatus(str, enum.Enum):
+    in_service = "in_service"
+    delayed = "delayed"
+    full = "full"
+    temporarily_unavailable = "temporarily_unavailable"
+    ending_service = "ending_service"
+
+
 class Vehicle(Base):
     __tablename__ = "vehicles"
 
@@ -39,6 +47,13 @@ class DriverTrip(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_location_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    operational_status: Mapped[DriverOperationalStatus] = mapped_column(
+        Enum(DriverOperationalStatus, name="driver_operational_status"),
+        nullable=False,
+        default=DriverOperationalStatus.in_service,
+    )
+    passenger_note: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    operational_status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

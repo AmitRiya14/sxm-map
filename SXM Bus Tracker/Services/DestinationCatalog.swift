@@ -34,6 +34,10 @@ struct DestinationCatalog {
         }
     }
     
+    func destination(withID id: String) -> Destination? {
+        destinations.first { $0.id == id }
+    }
+    
     func routesServingDestination(_ destination: Destination, availableRoutes: [BusRoute]) -> [BusRoute] {
         availableRoutes.filter { route in
             route.isActive

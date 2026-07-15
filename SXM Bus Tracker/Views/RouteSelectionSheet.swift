@@ -24,34 +24,56 @@ struct RouteSelectionSheet: View {
                     }
                 }
                 
+                if !viewModel.favoriteRoutes.isEmpty {
+                    Section("Favorite Routes") {
+                        ForEach(viewModel.favoriteRoutes) { route in
+                            routeButton(route)
+                        }
+                    }
+                }
+                
                 ForEach(groupedRoutes, id: \.groupID) { group in
                     Section(group.routes.first?.displayName ?? group.groupID) {
                         ForEach(group.routes) { route in
-                            Button {
-                                viewModel.selectManualRoute(route)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Circle()
-                                        .fill(Color(hex: route.colorHex) ?? .red)
-                                        .frame(width: 14, height: 14)
-                                    
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(route.displayName.isEmpty ? route.name : route.displayName)
-                                            .foregroundColor(.primary)
-                                        Text(route.directionDisplayName)
-                                            .font(.subheadline)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    
-                                    Spacer()
-                                }
-                            }
+                            routeButton(route)
                         }
                     }
                 }
             }
             .navigationTitle("Routes")
+        }
+    }
+    
+    private func routeButton(_ route: BusRoute) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                viewModel.selectManualRoute(route)
+                dismiss()
+            } label: {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(Color(hex: route.colorHex) ?? .red)
+                        .frame(width: 14, height: 14)
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(route.displayName.isEmpty ? route.name : route.displayName)
+                            .foregroundColor(.primary)
+                        Text(route.directionDisplayName)
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    
+                    Spacer()
+                }
+            }
+            
+            Button {
+                viewModel.toggleFavoriteRoute(route)
+            } label: {
+                Image(systemName: viewModel.isFavoriteRoute(route) ? "star.fill" : "star")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(viewModel.isFavoriteRoute(route) ? "Remove favorite route" : "Save favorite route")
         }
     }
 }

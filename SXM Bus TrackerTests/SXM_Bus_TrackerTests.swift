@@ -50,6 +50,100 @@ struct SXM_Bus_TrackerTests {
         #expect(projection.distanceFromRouteMetres < 25)
     }
     
+    @Test func walkingFallbackIsNotTurnByTurnDirections() async {
+        let pickupPoint = pickup(id: "fallback-pickup", routeID: westboundRouteID, direction: "westbound", latitude: 18.0262, longitude: -63.0458)
+        let route = await FallbackWalkingDirectionsProvider().walkingRoute(
+            from: CLLocationCoordinate2D(latitude: 18.0270, longitude: -63.0460),
+            to: pickupPoint
+        )
+        
+        #expect(route.source == .straightLineFallback)
+        #expect(route.availability == .approximateOnly)
+        #expect(route.steps.isEmpty)
+        #expect(route.isTurnByTurn == false)
+        #expect(route.message?.contains("straight line") == true)
+        #expect(route.message?.contains("Walking directions are currently unavailable") == true)
+    }
+    
+    @Test func pickupBoardingMetadataDecodesFromNetworkDTO() throws {
+        let json = """
+        {
+          "schema_version": 1,
+          "data_version": "test",
+          "generated_at": "2026-07-14T12:00:00Z",
+          "last_updated_at": "2026-07-14T12:00:00Z",
+          "demo_only": true,
+          "destinations": [
+            {"id":"a","name":"A","aliases":[],"latitude":18.0,"longitude":-63.0,"supported_route_group_ids":["g"],"is_active":true,"demo_note":null},
+            {"id":"b","name":"B","aliases":[],"latitude":18.1,"longitude":-63.1,"supported_route_group_ids":["g"],"is_active":true,"demo_note":null}
+          ],
+          "route_groups": [{"id":"g","display_name":"A - B","origin_destination_id":"a","destination_destination_id":"b","is_active":true,"demo_note":null}],
+          "routes": [{"id":"r","route_group_id":"g","name":"R","display_name":"Route R","origin_name":"A","destination_name":"B","direction":"westbound","reverse_route_id":"r","origin_destination_id":"a","destination_destination_id":"b","destination_ids":["b"],"color":"#000000","loops":true,"is_active":true,"demo_note":null}],
+          "route_geometries": [{"route_id":"r","coordinates":[[-63.0,18.0],[-63.1,18.1]],"version":"v1","updated_at":"2026-07-14T12:00:00Z"}],
+          "pickup_points": [{
+            "id":"p",
+            "name":"Pickup",
+            "landmark":"Pharmacy",
+            "side_of_road":"lagoon_side",
+            "boarding_landmark":"beside the pharmacy entrance",
+            "boarding_instructions":"Wait on the lagoon side of Airport Road.",
+            "safety_note":"Do not wait across the road.",
+            "latitude":18.0,
+            "longitude":-63.0,
+            "direction":"westbound",
+            "route_ids":["r"],
+            "route_group_ids":["g"],
+            "destination_id":null,
+            "sequence":1,
+            "is_official_stop":false,
+            "is_accessible":false,
+            "is_active":true,
+            "demo_note":null
+          }],
+          "transfers": []
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let dto = try decoder.decode(NetworkBootstrapDTO.self, from: json)
+        let network = try TransitNetworkDTOMapper().map(dto)
+        let pickupPoint = try #require(network.pickupPoints.first)
+        
+        #expect(pickupPoint.sideOfRoad == .lagoonSide)
+        #expect(pickupPoint.boardingLandmark == "beside the pharmacy entrance")
+        #expect(pickupPoint.boardingInstructions == "Wait on the lagoon side of Airport Road.")
+        #expect(pickupPoint.safetyNote == "Do not wait across the road.")
+    }
+    
+    @Test func journeyInstructionsIncludeWalkingPickupBoardingAndDestinationSteps() throws {
+        let recommendation = try #require(recommendationResponse(
+            destination: mahoDestination,
+            passengerLocation: CLLocation(latitude: 18.0262, longitude: -63.0458)
+        ).recommendations.first)
+        let walkingRoute = WalkingDirectionsFactory.fallbackRoute(
+            from: CLLocationCoordinate2D(latitude: 18.0270, longitude: -63.0460),
+            to: recommendation.legs[0].boardingPickupPoint
+        )
+        
+        let instructions = JourneyInstructionBuilder.instructions(
+            for: recommendation,
+            walkingRoute: walkingRoute,
+            selectedVehicle: nil,
+            journeyState: .headingToPickup
+        )
+        
+        #expect(instructions.map(\.title) == [
+            "Walk to pickup",
+            "Wait at pickup",
+            "Board identified vehicle",
+            "Get off",
+            "Walk to destination"
+        ])
+        #expect(instructions[0].status == .current)
+        #expect(instructions[0].detail.contains("straight line"))
+        #expect(instructions[1].detail.contains("safe, legal boarding area"))
+    }
+    
     @Test func westboundRecommendationFromPhilipsburgToMaho() throws {
         let response = recommendationResponse(
             destination: mahoDestination,
@@ -314,6 +408,25 @@ struct SXM_Bus_TrackerTests {
         #expect(!viewModel.canReturnToPreviousJourneyLeg)
         #expect(!viewModel.canAdvanceToNextJourneyLeg)
         #expect(recommendation.transfer == nil)
+    }
+    
+    @Test @MainActor func activeJourneyCreatesAndClearsWalkingMapRoute() throws {
+        let viewModel = MapViewModel()
+        let destination = try #require(viewModel.destinationCatalog.destination(matching: "Maho"))
+        viewModel.updateNearestPickupPoint(passengerLocation: CLLocation(latitude: 18.0270, longitude: -63.0460))
+        viewModel.selectDestination(destination)
+        let recommendation = try #require(viewModel.routeRecommendations.first { $0.legs.count == 1 })
+        
+        viewModel.selectJourneyRecommendation(recommendation)
+        
+        let walkingRoute = try #require(viewModel.walkingRouteToPickup)
+        #expect(walkingRoute.source == .straightLineFallback)
+        #expect(walkingRoute.coordinates.count == 2)
+        
+        viewModel.performPassengerJourneyPrimaryAction()
+        
+        #expect(viewModel.activePassengerJourney?.state == .waitingAtPickup)
+        #expect(viewModel.walkingRouteToPickup == nil)
     }
     
     @Test @MainActor func transferJourneyDetailStateExposesTwoOrderedLegs() throws {
@@ -602,6 +715,238 @@ struct SXM_Bus_TrackerTests {
         #expect(!service.isLoading)
     }
     
+    @Test @MainActor func liveVehicleDTODecodesFleetEndpointShape() throws {
+        let data = """
+        {
+          "vehicles": [
+            {
+              "vehicle_id": "vehicle-1",
+              "public_vehicle_code": "BUS 204",
+              "route_id": "\(westboundRouteID)",
+              "latitude": 18.043,
+              "longitude": -63.055,
+              "heading": 92,
+              "speed_mps": 7.5,
+              "status": "active",
+              "location_timestamp": "2026-07-13T12:00:00Z",
+              "server_received_at": "2026-07-13T12:00:03Z",
+              "trip_id": "trip-1",
+              "freshness": "fresh"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        
+        let response = try driverDecoder.decode(LiveVehiclesResponseDTO.self, from: data)
+        let vehicle = try #require(response.vehicles.first?.liveVehicle(now: Date(timeIntervalSince1970: 1_784_000_000)))
+        
+        #expect(vehicle.id == "vehicle-1")
+        #expect(vehicle.publicVehicleCode == "BUS 204")
+        #expect(vehicle.routeID == westboundRouteID)
+        #expect(vehicle.tripID == "trip-1")
+        #expect(vehicle.status == "fresh")
+    }
+    
+    @Test @MainActor func liveVehicleFilteringRejectsInvalidCoordinatesAndStaleVehicles() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = RESTLiveVehicleService.activeVehicles(
+            from: [
+                liveVehicleDTO(id: "fresh", latitude: 18.0, longitude: -63.0, timestamp: now.addingTimeInterval(-10)),
+                liveVehicleDTO(id: "invalid", latitude: 118.0, longitude: -63.0, timestamp: now),
+                liveVehicleDTO(id: "stale", latitude: 18.0, longitude: -63.0, timestamp: now.addingTimeInterval(-90))
+            ],
+            selectedRouteIDs: [],
+            staleVehicleThreshold: 60,
+            now: now
+        )
+        
+        #expect(result.vehicles.map(\.id) == ["fresh"])
+        #expect(result.removedStaleCount == 1)
+    }
+    
+    @Test @MainActor func liveVehicleFilteringCollapsesDuplicateVehicleIDs() throws {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = RESTLiveVehicleService.activeVehicles(
+            from: [
+                liveVehicleDTO(id: "vehicle-1", latitude: 18.0, longitude: -63.0, timestamp: now.addingTimeInterval(-20)),
+                liveVehicleDTO(id: "vehicle-1", latitude: 18.1, longitude: -63.1, timestamp: now.addingTimeInterval(-5))
+            ],
+            selectedRouteIDs: [],
+            staleVehicleThreshold: 60,
+            now: now
+        )
+        
+        let vehicle = try #require(result.vehicles.first)
+        #expect(result.vehicles.count == 1)
+        #expect(vehicle.latitude == 18.1)
+    }
+    
+    @Test @MainActor func futureVehicleTimestampIsClampedForAge() throws {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let vehicle = try #require(liveVehicleDTO(id: "vehicle-1", timestamp: now.addingTimeInterval(60)).liveVehicle(now: now))
+        
+        #expect(vehicle.lastSeenAt == now)
+        #expect(vehicle.age(relativeTo: now) == 0)
+    }
+    
+    @Test @MainActor func restLiveVehicleServiceRetainsLastGoodVehiclesAfterFailure() async throws {
+        let stubs = LiveVehicleURLProtocolStub(sequence: [
+            .json(liveVehicleFleetData(vehicleID: "vehicle-1")),
+            .status(500)
+        ])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [stubs.protocolClass]
+        let service = RESTLiveVehicleService(
+            baseURL: URL(string: "https://live.test.local")!,
+            pollingInterval: 30,
+            staleVehicleThreshold: 60,
+            apiClient: APIClient(session: URLSession(configuration: configuration)),
+            now: { Date(timeIntervalSince1970: 1_784_000_010) }
+        )
+        
+        await service.fetchVehiclesForTesting()
+        #expect(service.vehicles.map(\.id) == ["vehicle-1"])
+        
+        await service.fetchVehiclesForTesting()
+        #expect(service.vehicles.map(\.id) == ["vehicle-1"])
+        #expect(service.errorMessage != nil)
+        #expect(stubs.totalRequestCount == 2)
+    }
+    
+    @Test @MainActor func serviceSelectionUsesMockOnlyForDemoOrExplicitFallback() {
+        let localDemo = LiveVehicleServiceStore(configuration: appConfiguration(mode: .localDemo, useMockVehicles: false))
+        let developmentREST = LiveVehicleServiceStore(configuration: appConfiguration(mode: .developmentREST, useMockVehicles: false))
+        let productionREST = LiveVehicleServiceStore(configuration: appConfiguration(mode: .productionREST, useMockVehicles: false))
+        let productionMockRequest = LiveVehicleServiceStore(configuration: appConfiguration(mode: .productionREST, useMockVehicles: true))
+        let fallback = LiveVehicleServiceStore(configuration: appConfiguration(mode: .developmentREST, useMockVehicles: true))
+        
+        #expect(localDemo.usesMockVehicleService)
+        #expect(!developmentREST.usesMockVehicleService)
+        #expect(!productionREST.usesMockVehicleService)
+        #expect(!productionMockRequest.usesMockVehicleService)
+        #expect(fallback.usesMockVehicleService)
+    }
+    
+    @Test func environmentValidationRejectsInvalidProductionURL() {
+        let message = AppConfiguration.validationErrorMessage(
+            environment: .production,
+            apiBaseURL: URL(string: "https://api.example.com")!,
+            authenticationMode: .productionREST
+        )
+        
+        #expect(message == "Production API base URL must be configured before release.")
+    }
+    
+    @Test func stagingRequiresHTTPSAndRESTAuthentication() {
+        let httpMessage = AppConfiguration.validationErrorMessage(
+            environment: .staging,
+            apiBaseURL: URL(string: "http://staging.sxmlivebus.test")!,
+            authenticationMode: .developmentREST
+        )
+        let authMessage = AppConfiguration.validationErrorMessage(
+            environment: .staging,
+            apiBaseURL: URL(string: "https://staging.sxmlivebus.test")!,
+            authenticationMode: .localDemo
+        )
+        
+        #expect(httpMessage == "Staging requires an HTTPS API base URL.")
+        #expect(authMessage == "localDemo is not allowed in Staging.")
+    }
+    
+    @Test func serviceAlertDTODecodesAndMapsSeverity() throws {
+        let data = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "title": "Route advisory",
+          "message": "Expect short delays.",
+          "severity": "warning",
+          "affected_route_ids": ["\(westboundRouteID)"],
+          "affected_route_group_ids": [],
+          "starts_at": "2026-07-13T18:00:00Z",
+          "ends_at": null,
+          "is_active": true,
+          "created_at": "2026-07-13T18:00:00Z",
+          "updated_at": "2026-07-13T18:00:00Z"
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        
+        let dto = try decoder.decode(ServiceAlertDTO.self, from: data)
+        let alert = dto.serviceAlert
+        
+        #expect(alert.severity == .warning)
+        #expect(alert.affectedRouteIDs == [westboundRouteID])
+        #expect(alert.isCurrentlyActive(at: Date(timeIntervalSince1970: 1_784_000_100)))
+    }
+    
+    @Test func serviceAlertFilteringAndSeverityOrdering() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let expired = localAlert(title: "Expired", severity: .severe, routeIDs: [westboundRouteID], start: now.addingTimeInterval(-200), end: now.addingTimeInterval(-100))
+        let info = localAlert(title: "Info", severity: .info, routeIDs: [westboundRouteID], start: now.addingTimeInterval(-10), end: nil)
+        let severe = localAlert(title: "Severe", severity: .severe, routeIDs: [westboundRouteID], start: now.addingTimeInterval(-20), end: nil)
+        let otherRoute = localAlert(title: "Other", severity: .warning, routeIDs: [eastboundRouteID], start: now.addingTimeInterval(-10), end: nil)
+        
+        let alerts = [expired, info, severe, otherRoute]
+            .filter { $0.isCurrentlyActive(at: now) && $0.affects(routeIDs: [westboundRouteID]) }
+            .sorted { $0.severity.priority < $1.severity.priority }
+        
+        #expect(alerts.map(\.title) == ["Severe", "Info"])
+    }
+    
+    @Test func passengerPreferencesPersistFavoritesAndRecents() {
+        let defaults = testDefaults()
+        let store = PassengerPreferencesStore(key: "test-preferences", defaults: defaults)
+        let preferences = PassengerPreferences(
+            favoriteDestinationIDs: ["maho"],
+            favoriteRouteIDs: [westboundRouteID],
+            recentDestinationIDs: ["cole-bay", "maho"]
+        )
+        
+        store.save(preferences)
+        
+        #expect(store.load() == preferences)
+    }
+    
+    @Test func passengerPreferencesHandleMalformedDataSafely() {
+        let defaults = testDefaults()
+        defaults.set(Data("not-json".utf8), forKey: "bad-preferences")
+        let store = PassengerPreferencesStore(key: "bad-preferences", defaults: defaults)
+        
+        #expect(store.load() == PassengerPreferences())
+    }
+    
+    @Test func adminTripDTODecodesStaleDisplayState() throws {
+        let data = """
+        {
+          "trip_id": "trip-1",
+          "vehicle_id": "bus-204",
+          "vehicle_code": "BUS 204",
+          "route_id": "\(westboundRouteID)",
+          "route_display_name": "Philipsburg - Maho",
+          "status": "active",
+          "freshness_status": "stale",
+          "started_at": "2026-07-13T17:00:00Z",
+          "ended_at": null,
+          "last_location_at": "2026-07-13T17:05:00Z",
+          "server_last_received_at": "2026-07-13T17:05:10Z",
+          "location_age_seconds": 1800,
+          "visible_to_passengers": false,
+          "expiration_allowed": true,
+          "driver_display_identifier": "Development Driver"
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        
+        let dto = try decoder.decode(AdminTripSummaryDTO.self, from: data)
+        let trip = dto.summary
+        
+        #expect(trip.freshnessStatus == "stale")
+        #expect(trip.expirationAllowed)
+        #expect(!trip.visibleToPassengers)
+    }
+    
     @Test @MainActor func driverTripStartsOnlyWithSelectedVehicleAndRoute() async throws {
         let viewModel = DriverViewModel(availableRoutes: [westboundRoute], availableVehicles: DriverViewModel.defaultVehicles)
         
@@ -624,6 +969,7 @@ struct SXM_Bus_TrackerTests {
         let viewModel = await activeDriverViewModel()
         
         #expect(viewModel.presentationState == .activeTrip)
+        #expect(viewModel.trackingModeText.contains("Tracking active"))
     }
     
     @Test @MainActor func setupPresentationIsUsedWhenNoTripIsActive() {
@@ -661,6 +1007,7 @@ struct SXM_Bus_TrackerTests {
         #expect(viewModel.presentationState == .setup)
         #expect(!viewModel.canEndTrip)
         #expect(viewModel.canStartTrip)
+        #expect(viewModel.trackingModeText == "Tracking stopped")
     }
     
     @Test @MainActor func driverSimulationCleansUpOnRoleSwitch() async throws {
@@ -795,6 +1142,67 @@ struct SXM_Bus_TrackerTests {
         #expect(factory.event(from: duplicate) == nil)
     }
     
+    @Test @MainActor func driverLocationFactoryAcceptsMeaningfulMovementAfterMinimumInterval() throws {
+        var factory = DriverLocationEventFactory(configuration: testTrackingConfiguration)
+        let first = driverCLLocation(latitude: 18.0360, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 100))
+        let moved = driverCLLocation(latitude: 18.0363, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 111))
+        
+        #expect(factory.eventDecision(from: first).event != nil)
+        let decision = factory.eventDecision(from: moved)
+        
+        if case .accepted(_, let reason) = decision {
+            #expect(reason == .movement)
+        } else {
+            Issue.record("Expected moved location to be accepted.")
+        }
+    }
+    
+    @Test @MainActor func driverLocationFactorySkipsMinimumTimeAndNearDuplicateLocations() throws {
+        var factory = DriverLocationEventFactory(configuration: testTrackingConfiguration)
+        let first = driverCLLocation(latitude: 18.0360, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 100))
+        let tooSoon = driverCLLocation(latitude: 18.0363, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 105))
+        let nearDuplicate = driverCLLocation(latitude: 18.03601, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 120))
+        
+        #expect(factory.eventDecision(from: first).event != nil)
+        #expect(factory.eventDecision(from: tooSoon) == .skipped(.minimumInterval))
+        #expect(factory.eventDecision(from: nearDuplicate) == .skipped(.insufficientMovement))
+    }
+    
+    @Test @MainActor func driverLocationFactoryAcceptsHeartbeatWhileStationary() throws {
+        var factory = DriverLocationEventFactory(configuration: testTrackingConfiguration)
+        let first = driverCLLocation(latitude: 18.0360, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 100))
+        let heartbeat = driverCLLocation(latitude: 18.03601, longitude: -63.0784, timestamp: Date(timeIntervalSince1970: 200))
+        
+        #expect(factory.eventDecision(from: first).event != nil)
+        let decision = factory.eventDecision(from: heartbeat)
+        
+        if case .accepted(_, let reason) = decision {
+            #expect(reason == .heartbeat)
+        } else {
+            Issue.record("Expected stationary heartbeat to be accepted.")
+        }
+    }
+    
+    @Test @MainActor func driverLocationFactoryRejectsPoorAccuracy() throws {
+        var factory = DriverLocationEventFactory(configuration: testTrackingConfiguration)
+        let poorAccuracy = driverCLLocation(
+            latitude: 18.0360,
+            longitude: -63.0784,
+            horizontalAccuracy: 250,
+            timestamp: Date(timeIntervalSince1970: 100)
+        )
+        
+        #expect(factory.eventDecision(from: poorAccuracy) == .skipped(.poorAccuracy))
+    }
+    
+    @Test func driverTrackingConfigurationUsesLowerPowerSettings() {
+        let configuration = DriverTrackingConfiguration.pilot
+        
+        #expect(configuration.lowPowerDesiredAccuracy > configuration.normalDesiredAccuracy)
+        #expect(configuration.lowPowerDistanceFilter > configuration.normalDistanceFilter)
+        #expect(configuration.lowPowerUploadInterval > configuration.normalUploadInterval)
+    }
+    
     @Test @MainActor func offlineDriverLocationQueueOrdersAndDeduplicatesEvents() throws {
         let queue = DriverLocationQueue(fileURL: temporaryQueueURL(), maxEventCount: 10)
         defer { try? queue.clear() }
@@ -808,6 +1216,17 @@ struct SXM_Bus_TrackerTests {
         
         #expect(batch.map(\.event.clientEventID) == ["event-2", "event-1"])
         #expect(try queue.snapshot().pendingCount == 2)
+    }
+    
+    @Test @MainActor func offlineDriverLocationQueuePersistsUnsentEventsAcrossInstances() throws {
+        let fileURL = temporaryQueueURL()
+        let queue = DriverLocationQueue(fileURL: fileURL, maxEventCount: 10)
+        defer { try? queue.clear() }
+        
+        try queue.enqueue(driverLocationEvent(id: "event-1"), tripID: "trip-1")
+        let restoredQueue = DriverLocationQueue(fileURL: fileURL, maxEventCount: 10)
+        
+        #expect(try restoredQueue.batch(for: "trip-1").map(\.event.clientEventID) == ["event-1"])
     }
     
     @Test @MainActor func offlineDriverLocationQueueEnforcesMaximumCount() throws {
@@ -906,6 +1325,38 @@ struct SXM_Bus_TrackerTests {
         #expect(service.uploadedEventIDs == [["event-1"], ["event-1", "event-2"]])
     }
     
+    @Test @MainActor func coordinatorPreventsConcurrentQueueDrainTasks() async throws {
+        let queue = DriverLocationQueue(fileURL: temporaryQueueURL(), maxEventCount: 10)
+        defer { try? queue.clear() }
+        try queue.enqueue(driverLocationEvent(id: "event-1"), tripID: "trip-1")
+        let service = TestDriverUploadService(
+            results: [
+                .success(DriverLocationUploadResponseDTO(acceptedEventIDs: ["event-1"], duplicateEventIDs: []))
+            ],
+            uploadDelayNanoseconds: 50_000_000
+        )
+        let coordinator = DriverLocationUploadCoordinator(queue: queue, service: service)
+        
+        async let first: Bool = coordinator.uploadPendingOnce(tripID: "trip-1")
+        async let second: Bool = coordinator.uploadPendingOnce(tripID: "trip-1")
+        let results = await [first, second]
+        
+        #expect(results.filter { $0 }.count == 1)
+        #expect(service.uploadedEventIDs.count == 1)
+        #expect(try queue.batch(for: "trip-1").isEmpty)
+    }
+    
+    @Test @MainActor func driverViewModelRestoresActiveTripFromService() async throws {
+        let service = TestRestoringDriverTripService(route: westboundRoute, vehicle: DriverViewModel.defaultVehicles[0])
+        let viewModel = DriverViewModel(availableRoutes: [], availableVehicles: [])
+        
+        await viewModel.configure(service: service, driverProfile: DriverProfile(id: "driver-1", displayName: "Driver"))
+        
+        #expect(viewModel.tripStatus == .active)
+        #expect(viewModel.activeTripSession?.id == "restored-trip")
+        #expect(viewModel.selectedRoute?.routeID == westboundRouteID)
+    }
+    
     @Test @MainActor func adminSummaryCountsLocalRoutesCorrectly() {
         let viewModel = AdminViewModel(
             routes: [westboundRoute, eastboundRoute],
@@ -920,6 +1371,47 @@ struct SXM_Bus_TrackerTests {
         #expect(viewModel.demoPickupPoints == pickupPoints.count)
         #expect(viewModel.activeMockVehicles == 1)
         #expect(viewModel.demoDrivers == 1)
+    }
+    
+    @Test func adminSummaryDTODecodesOperationsPayload() throws {
+        let data = """
+        {
+          "server_time": "2026-07-13T18:00:00Z",
+          "database_reachable": true,
+          "active_trip_count": 2,
+          "live_vehicle_count": 1,
+          "stale_trip_count": 1,
+          "vehicles_missing_recent_updates_count": 3,
+          "location_events_recent_count": 12,
+          "fleet_last_location_at": "2026-07-13T17:59:00Z",
+          "active_route_count": 4,
+          "active_vehicle_count": 5
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        
+        let dto = try decoder.decode(AdminOperationsSummaryDTO.self, from: data)
+        let summary = dto.summary
+        
+        #expect(summary.databaseReachable)
+        #expect(summary.activeTripCount == 2)
+        #expect(summary.liveVehicleCount == 1)
+        #expect(summary.staleTripCount == 1)
+        #expect(summary.activeVehicleCount == 5)
+    }
+    
+    @Test @MainActor func adminRefreshDoesNotCreateDuplicateTasks() async {
+        let service = TestAdminOperationsService(delayNanoseconds: 50_000_000)
+        let viewModel = AdminViewModel()
+        viewModel.configureOperationsService(service)
+        
+        async let first: Void = viewModel.refreshOperations()
+        async let second: Void = viewModel.refreshOperations()
+        _ = await (first, second)
+        
+        #expect(service.fetchCount == 1)
+        #expect(viewModel.operationsSummary?.activeTripCount == 1)
     }
     
     @Test @MainActor func localServiceAlertCreationAndFiltering() {
@@ -1230,13 +1722,17 @@ struct SXM_Bus_TrackerTests {
     
     private func testConfiguration(isDemoRoleSelectionEnabled: Bool) -> AppConfiguration {
         AppConfiguration(
+            environment: .localDevelopment,
             apiBaseURL: URL(string: "https://api.example.com") ?? URL(fileURLWithPath: "/"),
             useMockVehicleService: true,
             liveVehiclePollingInterval: 7,
             staleVehicleThreshold: 60,
             defaultETASpeedMetresPerSecond: 8,
+            longRunningTripReminderInterval: 8 * 60 * 60,
             isDemoRoleSelectionEnabled: isDemoRoleSelectionEnabled,
-            authenticationMode: .localDemo
+            authenticationMode: .localDemo,
+            isVerboseLoggingEnabled: true,
+            areDebugDiagnosticsVisible: true
         )
     }
     
@@ -1279,10 +1775,129 @@ struct SXM_Bus_TrackerTests {
         )
     }
     
+    private func localAlert(
+        title: String,
+        severity: ServiceAlertSeverity,
+        routeIDs: [String],
+        start: Date,
+        end: Date?
+    ) -> ServiceAlert {
+        ServiceAlert(
+            id: UUID(),
+            title: title,
+            message: "Message",
+            severity: severity,
+            affectedRouteIDs: routeIDs,
+            affectedRouteGroupIDs: [],
+            startDate: start,
+            endDate: end,
+            isActive: true,
+            isLocalDemoAlert: true
+        )
+    }
+    
+    private var testTrackingConfiguration: DriverTrackingConfiguration {
+        DriverTrackingConfiguration(
+            normalDesiredAccuracy: 10,
+            lowPowerDesiredAccuracy: 100,
+            normalDistanceFilter: 25,
+            lowPowerDistanceFilter: 75,
+            minimumTimeBetweenAcceptedEvents: 10,
+            maximumHeartbeatInterval: 60,
+            normalUploadInterval: 8,
+            lowPowerUploadInterval: 20,
+            maximumUploadBatchSize: 25,
+            minimumMeaningfulMovementDistance: 15,
+            maximumAcceptedHorizontalAccuracy: 75,
+            maximumReasonableSpeed: 70,
+            maximumFutureTimestampSkew: 60
+        )
+    }
+    
+    private func driverCLLocation(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracy: Double = 8,
+        speed: Double = 8,
+        heading: Double = 90,
+        timestamp: Date
+    ) -> CLLocation {
+        CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+            altitude: 0,
+            horizontalAccuracy: horizontalAccuracy,
+            verticalAccuracy: 8,
+            course: heading,
+            speed: speed,
+            timestamp: timestamp
+        )
+    }
+    
     private func temporaryQueueURL() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("SXMDriverQueueTests", isDirectory: true)
             .appendingPathComponent("\(UUID().uuidString).json")
+    }
+    
+    private func appConfiguration(mode: AuthenticationMode, useMockVehicles: Bool) -> AppConfiguration {
+        AppConfiguration(
+            environment: mode == .productionREST ? .production : .localDevelopment,
+            apiBaseURL: URL(string: "https://api.example.com")!,
+            useMockVehicleService: useMockVehicles,
+            liveVehiclePollingInterval: 7,
+            staleVehicleThreshold: 60,
+            defaultETASpeedMetresPerSecond: 8,
+            longRunningTripReminderInterval: 8 * 60 * 60,
+            isDemoRoleSelectionEnabled: mode == .localDemo,
+            authenticationMode: mode,
+            isVerboseLoggingEnabled: true,
+            areDebugDiagnosticsVisible: true
+        )
+    }
+    
+    private func liveVehicleDTO(
+        id: String,
+        routeID: String? = nil,
+        latitude: Double = 18.043,
+        longitude: Double = -63.055,
+        timestamp: Date
+    ) -> LiveVehicleDTO {
+        LiveVehicleDTO(
+            vehicleID: id,
+            publicVehicleCode: id.uppercased(),
+            routeID: routeID ?? westboundRouteID,
+            latitude: latitude,
+            longitude: longitude,
+            heading: 90,
+            speedMetresPerSecond: 7,
+            status: "active",
+            locationTimestamp: timestamp,
+            serverReceivedAt: timestamp.addingTimeInterval(2),
+            tripID: "trip-\(id)",
+            freshness: nil
+        )
+    }
+    
+    private func liveVehicleFleetData(vehicleID: String) -> Data {
+        """
+        {
+          "vehicles": [
+            {
+              "vehicle_id": "\(vehicleID)",
+              "public_vehicle_code": "BUS 204",
+              "route_id": "\(westboundRouteID)",
+              "latitude": 18.043,
+              "longitude": -63.055,
+              "heading": 92,
+              "speed_mps": 7.5,
+              "status": "active",
+              "location_timestamp": "2026-07-13T12:00:00Z",
+              "server_received_at": "2026-07-13T12:00:03Z",
+              "trip_id": "trip-1"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
     }
     
     @MainActor
@@ -1349,10 +1964,12 @@ struct SXM_Bus_TrackerTests {
 @MainActor
 private final class TestDriverUploadService: DriverTripProviding {
     private var results: [Result<DriverLocationUploadResponseDTO, Error>]
+    private let uploadDelayNanoseconds: UInt64
     private(set) var uploadedEventIDs: [[String]] = []
     
-    init(results: [Result<DriverLocationUploadResponseDTO, Error>]) {
+    init(results: [Result<DriverLocationUploadResponseDTO, Error>], uploadDelayNanoseconds: UInt64 = 0) {
         self.results = results
+        self.uploadDelayNanoseconds = uploadDelayNanoseconds
     }
     
     func fetchVehicles() async throws -> [DriverVehicleAssignment] { [] }
@@ -1364,6 +1981,9 @@ private final class TestDriverUploadService: DriverTripProviding {
     }
     
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO {
+        if uploadDelayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: uploadDelayNanoseconds)
+        }
         uploadedEventIDs.append(events.map(\.clientEventID))
         guard !results.isEmpty else {
             return DriverLocationUploadResponseDTO(acceptedEventIDs: events.map(\.clientEventID), duplicateEventIDs: [])
@@ -1373,5 +1993,210 @@ private final class TestDriverUploadService: DriverTripProviding {
     
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession {
         throw AuthenticationError.sessionRestorationFailed
+    }
+}
+
+@MainActor
+private final class TestRestoringDriverTripService: DriverTripProviding {
+    private let route: BusRoute
+    private let vehicle: DriverVehicleAssignment
+    
+    init(route: BusRoute, vehicle: DriverVehicleAssignment) {
+        self.route = route
+        self.vehicle = vehicle
+    }
+    
+    func fetchVehicles() async throws -> [DriverVehicleAssignment] {
+        [vehicle]
+    }
+    
+    func fetchRoutes() async throws -> [BusRoute] {
+        [route]
+    }
+    
+    func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession? {
+        DriverTripSession(
+            id: "restored-trip",
+            driver: driver,
+            vehicle: vehicle,
+            route: route,
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: nil,
+            lastLocationAt: Date(timeIntervalSince1970: 1_010)
+        )
+    }
+    
+    func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
+        throw AuthenticationError.sessionRestorationFailed
+    }
+    
+    func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO {
+        DriverLocationUploadResponseDTO(acceptedEventIDs: events.map(\.clientEventID), duplicateEventIDs: [])
+    }
+    
+    func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession {
+        throw AuthenticationError.sessionRestorationFailed
+    }
+}
+
+private class LiveVehicleURLProtocolStub: URLProtocol {
+    enum Response {
+        case json(Data)
+        case status(Int)
+    }
+    
+    private final class State {
+        var sequence: [Response]
+        var count = 0
+        let lock = NSLock()
+        
+        init(sequence: [Response]) {
+            self.sequence = sequence
+        }
+    }
+    
+    private let state: State
+    private let dynamicClass: LiveVehicleURLProtocolStub.Type
+    
+    var protocolClass: AnyClass {
+        dynamicClass
+    }
+    
+    var totalRequestCount: Int {
+        state.lock.withLock {
+            state.count
+        }
+    }
+    
+    init(sequence: [Response]) {
+        let state = State(sequence: sequence)
+        self.state = state
+        self.dynamicClass = LiveVehicleURLProtocolStub.makeClass(state: state)
+        super.init()
+    }
+    
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+    
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+    
+    override func startLoading() {
+    }
+    
+    override func stopLoading() {
+    }
+    
+    private static func makeClass(state: State) -> LiveVehicleURLProtocolStub.Type {
+        class DynamicLiveVehicleURLProtocolStub: LiveVehicleURLProtocolStub {
+            static var state: State!
+            
+            override class func canInit(with request: URLRequest) -> Bool {
+                true
+            }
+            
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+                request
+            }
+            
+            override func startLoading() {
+                guard let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: APIError.invalidURL)
+                    return
+                }
+                
+                let response: Response = Self.state.lock.withLock {
+                    Self.state.count += 1
+                    return Self.state.sequence.isEmpty ? .status(404) : Self.state.sequence.removeFirst()
+                }
+                
+                let statusCode: Int
+                let data: Data
+                switch response {
+                case .json(let body):
+                    statusCode = 200
+                    data = body
+                case .status(let status):
+                    statusCode = status
+                    data = Data()
+                }
+                
+                let httpResponse = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            
+            override func stopLoading() {
+            }
+        }
+        DynamicLiveVehicleURLProtocolStub.state = state
+        return DynamicLiveVehicleURLProtocolStub.self
+    }
+}
+
+@MainActor
+private final class TestAdminOperationsService: AdminOperationsProviding {
+    private let delayNanoseconds: UInt64
+    private(set) var fetchCount = 0
+    
+    init(delayNanoseconds: UInt64 = 0) {
+        self.delayNanoseconds = delayNanoseconds
+    }
+    
+    func fetchSummary() async throws -> AdminOperationsSummary {
+        fetchCount += 1
+        if delayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: delayNanoseconds)
+        }
+        return AdminOperationsSummary(
+            serverTime: Date(timeIntervalSince1970: 1_000),
+            databaseReachable: true,
+            activeTripCount: 1,
+            liveVehicleCount: 1,
+            staleTripCount: 0,
+            vehiclesMissingRecentUpdatesCount: 0,
+            locationEventsRecentCount: 2,
+            fleetLastLocationAt: Date(timeIntervalSince1970: 990),
+            activeRouteCount: 4,
+            activeVehicleCount: 3,
+            refreshedAt: Date(timeIntervalSince1970: 1_001)
+        )
+    }
+    
+    func expireStaleTrip(tripID: String) async throws -> ExpireStaleTripResponse {
+        ExpireStaleTripResponse(tripID: tripID, expired: true, reason: "stale_timeout")
+    }
+    
+    func fetchTrips(filter: AdminTripFilter) async throws -> [AdminTripSummary] {
+        [
+            AdminTripSummary(
+                tripID: "trip-1",
+                vehicleID: "bus-204",
+                vehicleCode: "BUS 204",
+                routeID: "route-1",
+                routeDisplayName: "Route",
+                status: "active",
+                freshnessStatus: filter == .stale ? "stale" : "fresh",
+                startedAt: Date(timeIntervalSince1970: 900),
+                endedAt: nil,
+                lastLocationAt: Date(timeIntervalSince1970: 990),
+                serverLastReceivedAt: Date(timeIntervalSince1970: 991),
+                locationAgeSeconds: 10,
+                visibleToPassengers: true,
+                expirationAllowed: filter == .stale,
+                driverDisplayIdentifier: "Driver"
+            )
+        ]
+    }
+}
+
+private extension NSLock {
+    func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock()
+        defer { unlock() }
+        return try body()
     }
 }

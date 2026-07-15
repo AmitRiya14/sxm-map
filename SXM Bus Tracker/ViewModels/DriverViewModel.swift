@@ -19,6 +19,17 @@ final class DriverViewModel: ObservableObject {
     @Published private(set) var lastSuccessfulUpload: Date?
     @Published private(set) var lastUploadError: String?
     @Published private(set) var lastLocationUpdate: Date?
+    @Published private(set) var trackingModeText = "Tracking stopped"
+    @Published private(set) var backgroundTrackingStatusText = "Unavailable"
+    @Published private(set) var permissionStatusText = "Unknown"
+    @Published private(set) var lowPowerModeText = "Off"
+    @Published private(set) var uploadBackoffText = "None"
+    @Published private(set) var diagnosticsSummary = ""
+    @Published private(set) var longRunningTripReminderText: String?
+    @Published var selectedOperationalStatus: DriverOperationalStatus = .inService
+    @Published var passengerStatusNote = ""
+    @Published private(set) var isSavingOperationalStatus = false
+    @Published private(set) var operationalStatusErrorMessage: String?
     
     @Published private(set) var availableVehicles: [DriverVehicleAssignment]
     @Published private(set) var availableRoutes: [BusRoute]
@@ -74,6 +85,13 @@ final class DriverViewModel: ObservableObject {
     var canStartTrip: Bool { selectedVehicle != nil && selectedRoute != nil && tripStatus != .active && !isStartingTrip && !isLoadingData }
     var canEndTrip: Bool { tripStatus == .active }
     var presentationState: DriverPresentationState { tripStatus == .active ? .activeTrip : .setup }
+    var canSaveOperationalStatus: Bool {
+        guard let activeTripSession, !isSavingOperationalStatus else {
+            return false
+        }
+        return selectedOperationalStatus != activeTripSession.operationalStatus ||
+            passengerStatusNote.trimmingCharacters(in: .whitespacesAndNewlines) != (activeTripSession.passengerNote ?? "")
+    }
     
     var validationMessage: String? {
         if isLoadingData { return "Loading driver assignments." }
@@ -94,8 +112,13 @@ final class DriverViewModel: ObservableObject {
             selectedRoute = availableRoutes.first
             if let restoredTrip = try await service.fetchActiveTrip(driver: driverProfile) {
                 activate(restoredTrip)
+                AppLogger.debug("Trip restored: \(restoredTrip.id)", category: .location)
             }
         } catch {
+            if error as? DriverTripServiceError == .inactiveOrExpiredTrip {
+                handleExpiredActiveTrip()
+                return
+            }
             serviceErrorMessage = error.localizedDescription
         }
     }
@@ -112,6 +135,7 @@ final class DriverViewModel: ObservableObject {
         do {
             let trip = try await service.startTrip(vehicleID: selectedVehicle.id, routeID: selectedRoute.routeID, driver: driverProfile)
             activate(trip)
+            AppLogger.debug("Trip started: \(trip.id)", category: .location)
             return true
         } catch {
             serviceErrorMessage = error.localizedDescription
@@ -128,24 +152,66 @@ final class DriverViewModel: ObservableObject {
         }
         do {
             if let finalLocation { try locationQueue.enqueue(finalLocation, tripID: activeTripSession.id) }
+            uploadCoordinator?.stop()
             try await uploadPendingOnce(tripID: activeTripSession.id)
             let ended = try await service.endTrip(tripID: activeTripSession.id, finalLocation: nil, driver: driverProfile)
             self.activeTripSession = ended
+            stopTripWork(clearQueue: true)
+            tripStatus = .ended
+            connectionStatus = .offline
+            AppLogger.debug("Trip ended: \(ended.id)", category: .location)
         } catch {
             serviceErrorMessage = error.localizedDescription
         }
-        stopTripWork(clearQueue: true)
-        tripStatus = .ended
-        connectionStatus = .offline
+    }
+    
+    func saveOperationalStatus() async {
+        guard let activeTripSession, canSaveOperationalStatus else {
+            return
+        }
+        isSavingOperationalStatus = true
+        operationalStatusErrorMessage = nil
+        defer { isSavingOperationalStatus = false }
+        do {
+            let cleanedNote = passengerStatusNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            let updated = try await service.updateOperationalStatus(
+                tripID: activeTripSession.id,
+                status: selectedOperationalStatus,
+                passengerNote: cleanedNote.isEmpty ? nil : cleanedNote,
+                driver: driverProfile
+            )
+            self.activeTripSession = updated
+            selectedOperationalStatus = updated.operationalStatus
+            passengerStatusNote = updated.passengerNote ?? ""
+        } catch {
+            operationalStatusErrorMessage = error.localizedDescription
+        }
     }
     
     func cleanup() {
-        stopTripWork(clearQueue: false)
         if tripStatus == .active {
             Task { await endTrip() }
         } else {
+            stopTripWork(clearQueue: false)
             isStartingTrip = false
             connectionStatus = .offline
+        }
+    }
+    
+    func stopTrackingForSignOut() {
+        stopTripWork(clearQueue: false)
+        tripStatus = .notReady
+        connectionStatus = .offline
+        refreshDiagnosticsSummary()
+    }
+    
+    func handleScenePhase(_ phaseName: String) {
+        refreshDiagnosticsSummary(scenePhaseName: phaseName)
+        refreshLongRunningTripReminder()
+        if phaseName == "active", let tripID = activeTripSession?.id {
+            uploadCoordinator?.kick()
+            Task { await refreshActiveTripIfNeeded() }
+            AppLogger.debug("Driver foreground retry triggered: trip_id=\(tripID)", category: .location)
         }
     }
     
@@ -156,6 +222,8 @@ final class DriverViewModel: ObservableObject {
     
     private func activate(_ trip: DriverTripSession) {
         activeTripSession = trip
+        selectedOperationalStatus = trip.operationalStatus
+        passengerStatusNote = trip.passengerNote ?? ""
         selectedVehicle = trip.vehicle
         selectedRoute = trip.route
         tripStatus = .active
@@ -169,7 +237,14 @@ final class DriverViewModel: ObservableObject {
     private func startLocationWork(tripID: String) {
         locationManager.requestWhenInUsePermission()
         locationManager.startUpdates()
-        let coordinator = DriverLocationUploadCoordinator(queue: locationQueue, service: service)
+        let coordinator = DriverLocationUploadCoordinator(
+            queue: locationQueue,
+            service: service,
+            configuration: AppConfiguration.current.driverTrackingConfiguration,
+            onTripBecameInactive: { [weak self] in
+                self?.handleExpiredActiveTrip()
+            }
+        )
         uploadCoordinator = coordinator
         uploadCancellables.removeAll()
         coordinator.$pendingEventCount
@@ -181,12 +256,21 @@ final class DriverViewModel: ObservableObject {
         coordinator.$lastUploadError
             .sink { [weak self] error in self?.lastUploadError = error }
             .store(in: &uploadCancellables)
+        coordinator.$currentUploadBackoff
+            .sink { [weak self] backoff in
+                self?.uploadBackoffText = backoff > 0 ? String(format: "%.0f sec", backoff) : "None"
+                self?.refreshDiagnosticsSummary()
+            }
+            .store(in: &uploadCancellables)
         coordinator.$connectionState
             .sink { [weak self] state in
                 self?.applyUploadConnectionState(state)
             }
             .store(in: &uploadCancellables)
+        coordinator.updateLowPowerMode(locationManager.isLowPowerModeEnabled)
         coordinator.start(tripID: tripID)
+        refreshLongRunningTripReminder()
+        refreshDiagnosticsSummary()
     }
     
     private func stopTripWork(clearQueue: Bool) {
@@ -197,6 +281,7 @@ final class DriverViewModel: ObservableObject {
         uploadCancellables.removeAll()
         if clearQueue, let tripID = activeTripSession?.id { try? locationQueue.clear(tripID: tripID) }
         activeTripSession = nil
+        refreshDiagnosticsSummary()
     }
     
     private func bindLocationManager() {
@@ -210,12 +295,26 @@ final class DriverViewModel: ObservableObject {
             .compactMap { $0 }
             .sink { [weak self] location in self?.handleLocation(location) }
             .store(in: &cancellables)
+        locationManager.$trackingModeText
+            .assign(to: &$trackingModeText)
+        locationManager.$backgroundTrackingStatusText
+            .assign(to: &$backgroundTrackingStatusText)
+        locationManager.$permissionStatusText
+            .assign(to: &$permissionStatusText)
+        locationManager.$isLowPowerModeEnabled
+            .sink { [weak self] enabled in
+                self?.lowPowerModeText = enabled ? "On" : "Off"
+                self?.uploadCoordinator?.updateLowPowerMode(enabled)
+                self?.refreshDiagnosticsSummary()
+            }
+            .store(in: &cancellables)
     }
     
     private func handleLocation(_ location: CLLocation) {
         guard let tripID = activeTripSession?.id else { return }
         var eventFactory = locationFactory
-        guard let event = eventFactory.event(from: location) else { return }
+        let decision = eventFactory.eventDecision(from: location)
+        guard let event = decision.event else { return }
         locationFactory = eventFactory
         do {
             try locationQueue.enqueue(event, tripID: tripID)
@@ -228,11 +327,32 @@ final class DriverViewModel: ObservableObject {
     }
     
     private func uploadPendingOnce(tripID: String) async throws {
-        let batch = try locationQueue.batch(for: tripID, limit: 25)
+        let batch = try locationQueue.batch(for: tripID, limit: AppConfiguration.current.driverTrackingConfiguration.maximumUploadBatchSize)
         guard !batch.isEmpty else { return }
         let response = try await service.uploadLocations(tripID: tripID, events: batch.map(\.event))
         try locationQueue.remove(eventIDs: Set(response.acceptedEventIDs + response.duplicateEventIDs))
         locationQueue.markUploadSuccess()
+        AppLogger.debug("Accepted event count: \(response.acceptedEventIDs.count)", category: .location)
+        AppLogger.debug("Duplicate event count: \(response.duplicateEventIDs.count)", category: .location)
+        AppLogger.debug("Queue remaining count: \((try? locationQueue.snapshot().pendingCount) ?? 0)", category: .location)
+    }
+    
+    private func refreshActiveTripIfNeeded() async {
+        do {
+            if let restored = try await service.fetchActiveTrip(driver: driverProfile) {
+                if activeTripSession?.id != restored.id {
+                    activate(restored)
+                } else {
+                    activeTripSession = restored
+                    selectedOperationalStatus = restored.operationalStatus
+                    passengerStatusNote = restored.passengerNote ?? ""
+                }
+            } else if tripStatus == .active {
+                handleExpiredActiveTrip()
+            }
+        } catch {
+            serviceErrorMessage = error.localizedDescription
+        }
     }
     
     private func applyUploadConnectionState(_ state: DriverLocationUploadCoordinator.ConnectionState) {
@@ -261,6 +381,30 @@ final class DriverViewModel: ObservableObject {
                 }
             }
         }
+    }
+    
+    private func refreshDiagnosticsSummary(scenePhaseName: String = "foreground") {
+        diagnosticsSummary = "role=driver trip=\(activeTripSession?.id ?? "none") tracking=\(trackingModeText) scene=\(scenePhaseName) permission=\(permissionStatusText) lowPower=\(lowPowerModeText) queue=\(pendingOfflineUpdateCount) backoff=\(uploadBackoffText) lastUpload=\(lastSuccessfulUpload.map { JourneyPresentationFormatter.lastUpdated($0) } ?? "none") error=\(lastUploadError ?? "none")"
+        AppLogger.debug("Driver diagnostics: \(diagnosticsSummary)", category: .location)
+    }
+    
+    private func handleExpiredActiveTrip() {
+        let message = DriverTripServiceError.inactiveOrExpiredTrip.localizedDescription
+        stopTripWork(clearQueue: false)
+        tripStatus = selectedVehicle != nil && selectedRoute != nil ? .ready : .notReady
+        connectionStatus = .offline
+        serviceErrorMessage = message
+        longRunningTripReminderText = nil
+        refreshReadiness()
+    }
+    
+    private func refreshLongRunningTripReminder(now: Date = Date()) {
+        guard let activeTripSession,
+              now.timeIntervalSince(activeTripSession.startedAt) > AppConfiguration.current.longRunningTripReminderInterval else {
+            longRunningTripReminderText = nil
+            return
+        }
+        longRunningTripReminderText = "Is this trip still active?"
     }
     
     static let defaultVehicles: [DriverVehicleAssignment] = [

@@ -2,8 +2,11 @@ import Foundation
 
 enum ServiceAlertSeverity: String, CaseIterable, Codable, Identifiable {
     case info
-    case delay
-    case closure
+    case warning
+    case severe
+    
+    static var delay: ServiceAlertSeverity { .warning }
+    static var closure: ServiceAlertSeverity { .severe }
     
     var id: String {
         rawValue
@@ -13,10 +16,10 @@ enum ServiceAlertSeverity: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .info:
             return "Info"
-        case .delay:
-            return "Delay"
-        case .closure:
-            return "Closure"
+        case .warning:
+            return "Warning"
+        case .severe:
+            return "Severe"
         }
     }
     
@@ -24,11 +27,37 @@ enum ServiceAlertSeverity: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .info:
             return "info.circle"
-        case .delay:
+        case .warning:
             return "clock.badge.exclamationmark"
-        case .closure:
+        case .severe:
             return "exclamationmark.triangle"
         }
+    }
+    
+    var priority: Int {
+        switch self {
+        case .severe: return 0
+        case .warning: return 1
+        case .info: return 2
+        }
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "delay":
+            self = .warning
+        case "closure":
+            self = .severe
+        default:
+            self = ServiceAlertSeverity(rawValue: rawValue) ?? .info
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -38,6 +67,7 @@ struct ServiceAlert: Identifiable, Equatable, Codable {
     var message: String
     var severity: ServiceAlertSeverity
     var affectedRouteIDs: [String]
+    var affectedRouteGroupIDs: [String]
     var startDate: Date
     var endDate: Date?
     var isActive: Bool
@@ -56,7 +86,7 @@ struct ServiceAlert: Identifiable, Equatable, Codable {
     }
     
     func affects(routeIDs: [String]) -> Bool {
-        guard !affectedRouteIDs.isEmpty else {
+        guard !affectedRouteIDs.isEmpty || !affectedRouteGroupIDs.isEmpty else {
             return true
         }
         

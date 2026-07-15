@@ -114,6 +114,10 @@ def main() -> None:
             longitude, latitude = feature["geometry"]["coordinates"][:2]
             upsert(db, PickupPoint, pickup_id, {
                 "name": properties["name"], "landmark": properties.get("landmark", ""),
+                "side_of_road": properties.get("side_of_road", "unknown"),
+                "boarding_landmark": properties.get("boarding_landmark"),
+                "boarding_instructions": properties.get("boarding_instructions"),
+                "safety_note": properties.get("safety_note"),
                 "latitude": latitude, "longitude": longitude, "direction": properties["direction"],
                 "route_ids": properties.get("route_ids", []), "route_group_ids": properties.get("route_group_ids", []),
                 "destination_id": None, "sequence": sequence,

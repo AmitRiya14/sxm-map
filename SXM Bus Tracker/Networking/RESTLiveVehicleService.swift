@@ -28,7 +28,7 @@ final class RESTLiveVehicleService: ObservableObject, LiveVehicleProviding {
     init(
         baseURL: URL,
         pollingInterval: TimeInterval,
-        staleVehicleThreshold: TimeInterval = AppConfiguration.current.staleVehicleThreshold,
+        staleVehicleThreshold: TimeInterval = 60,
         apiClient: APIClient = APIClient(),
         now: @escaping () -> Date = Date.init
     ) {
@@ -229,6 +229,9 @@ struct LiveVehicleDTO: Decodable, Equatable {
     let serverReceivedAt: Date?
     let tripID: String?
     let freshness: String?
+    let operationalStatus: DriverOperationalStatus?
+    let passengerNote: String?
+    let operationalStatusUpdatedAt: Date?
     
     private enum CodingKeys: String, CodingKey {
         case id
@@ -249,6 +252,9 @@ struct LiveVehicleDTO: Decodable, Equatable {
         case serverReceivedAt = "server_received_at"
         case tripID = "trip_id"
         case freshness
+        case operationalStatus = "operational_status"
+        case passengerNote = "passenger_note"
+        case operationalStatusUpdatedAt = "operational_status_updated_at"
     }
     
     init(from decoder: Decoder) throws {
@@ -265,6 +271,9 @@ struct LiveVehicleDTO: Decodable, Equatable {
         serverReceivedAt = try container.decodeIfPresent(Date.self, forKey: .serverReceivedAt)
         tripID = try container.decodeIfPresent(String.self, forKey: .tripID)
         freshness = try container.decodeIfPresent(String.self, forKey: .freshness)
+        operationalStatus = try container.decodeIfPresent(DriverOperationalStatus.self, forKey: .operationalStatus)
+        passengerNote = try container.decodeIfPresent(String.self, forKey: .passengerNote)
+        operationalStatusUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .operationalStatusUpdatedAt)
     }
     
     init(
@@ -279,7 +288,10 @@ struct LiveVehicleDTO: Decodable, Equatable {
         locationTimestamp: Date?,
         serverReceivedAt: Date?,
         tripID: String?,
-        freshness: String?
+        freshness: String?,
+        operationalStatus: DriverOperationalStatus? = nil,
+        passengerNote: String? = nil,
+        operationalStatusUpdatedAt: Date? = nil
     ) {
         self.vehicleID = vehicleID
         self.publicVehicleCode = publicVehicleCode
@@ -293,6 +305,9 @@ struct LiveVehicleDTO: Decodable, Equatable {
         self.serverReceivedAt = serverReceivedAt
         self.tripID = tripID
         self.freshness = freshness
+        self.operationalStatus = operationalStatus
+        self.passengerNote = passengerNote
+        self.operationalStatusUpdatedAt = operationalStatusUpdatedAt
     }
     
     func liveVehicle(now: Date) -> LiveVehicle? {
@@ -312,7 +327,10 @@ struct LiveVehicleDTO: Decodable, Equatable {
             status: freshness ?? status ?? "active",
             lastSeenAt: safeTimestamp,
             serverReceivedAt: serverReceivedAt,
-            tripID: tripID
+            tripID: tripID,
+            operationalStatus: operationalStatus ?? .inService,
+            passengerNote: passengerNote,
+            operationalStatusUpdatedAt: operationalStatusUpdatedAt
         )
     }
 }
@@ -326,7 +344,7 @@ private extension KeyedDecodingContainer {
         }
         throw DecodingError.keyNotFound(
             keys.first!,
-            DecodingError.Context(codingPath: codingPath, debugDescription: "Expected one of \(keys.map(\\.stringValue).joined(separator: ", ")).")
+            DecodingError.Context(codingPath: codingPath, debugDescription: "Expected one of \(keys.map(\.stringValue).joined(separator: ", ")).")
         )
     }
     

@@ -49,6 +49,7 @@ final class DriverLocationQueue {
             items = Array(items.suffix(maxEventCount))
         }
         try saveItems(items)
+        AppLogger.debug("Location queued: pending=\(items.count)", category: .location)
     }
     
     func batch(for tripID: String, limit: Int = 20) throws -> [QueuedDriverLocationEvent] {
@@ -133,19 +134,33 @@ final class DriverLocationUploadCoordinator: ObservableObject {
     @Published private(set) var pendingEventCount = 0
     @Published private(set) var lastSuccessfulUpload: Date?
     @Published private(set) var lastUploadError: String?
+    @Published private(set) var currentUploadBackoff: TimeInterval = 0
     
     private let queue: DriverLocationQueue
     private let service: any DriverTripProviding
+    private let configuration: DriverTrackingConfiguration
+    private let onTripBecameInactive: (() -> Void)?
     private var uploadTask: Task<Void, Never>?
+    private var activeTripID: String?
+    private var isDraining = false
+    private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
     
-    init(queue: DriverLocationQueue, service: any DriverTripProviding) {
+    init(
+        queue: DriverLocationQueue,
+        service: any DriverTripProviding,
+        configuration: DriverTrackingConfiguration = .pilot,
+        onTripBecameInactive: (() -> Void)? = nil
+    ) {
         self.queue = queue
         self.service = service
+        self.configuration = configuration
+        self.onTripBecameInactive = onTripBecameInactive
         refreshSnapshot()
     }
     
     func start(tripID: String) {
         guard uploadTask == nil else { return }
+        activeTripID = tripID
         connectionState = .idle
         uploadTask = Task { [weak self] in
             await self?.uploadLoop(tripID: tripID)
@@ -155,11 +170,20 @@ final class DriverLocationUploadCoordinator: ObservableObject {
     func stop() {
         uploadTask?.cancel()
         uploadTask = nil
+        activeTripID = nil
+        isDraining = false
+        currentUploadBackoff = 0
         connectionState = .stopped
     }
     
     func kick() {
         refreshSnapshot()
+        guard let activeTripID, uploadTask == nil else { return }
+        start(tripID: activeTripID)
+    }
+    
+    func updateLowPowerMode(_ isEnabled: Bool) {
+        isLowPowerModeEnabled = isEnabled
     }
     
     @discardableResult
@@ -168,6 +192,10 @@ final class DriverLocationUploadCoordinator: ObservableObject {
             return try await uploadPendingBatch(tripID: tripID, limit: limit)
         } catch is CancellationError {
             connectionState = .stopped
+            return false
+        } catch DriverTripServiceError.inactiveOrExpiredTrip {
+            stop()
+            onTripBecameInactive?()
             return false
         } catch {
             queue.markUploadFailure(error.localizedDescription)
@@ -178,26 +206,33 @@ final class DriverLocationUploadCoordinator: ObservableObject {
     }
     
     private func uploadLoop(tripID: String) async {
-        var retryDelay: UInt64 = 1_000_000_000
+        var retryDelay: TimeInterval = 1
         while !Task.isCancelled {
             do {
-                guard try queue.batch(for: tripID).isEmpty == false else {
+                guard try queue.batch(for: tripID, limit: configuration.maximumUploadBatchSize).isEmpty == false else {
                     refreshSnapshot()
                     connectionState = .idle
-                    try await Task.sleep(for: .seconds(3))
-                    retryDelay = 1_000_000_000
+                    currentUploadBackoff = 0
+                    try await Task.sleep(for: .seconds(uploadInterval))
+                    retryDelay = 1
                     continue
                 }
-                try await uploadPendingBatch(tripID: tripID)
-                retryDelay = 1_000_000_000
+                try await uploadPendingBatch(tripID: tripID, limit: configuration.maximumUploadBatchSize)
+                retryDelay = 1
+                currentUploadBackoff = 0
             } catch is CancellationError {
+                break
+            } catch DriverTripServiceError.inactiveOrExpiredTrip {
+                stop()
+                onTripBecameInactive?()
                 break
             } catch {
                 queue.markUploadFailure(error.localizedDescription)
                 refreshSnapshot()
                 connectionState = .reconnecting
-                try? await Task.sleep(nanoseconds: retryDelay)
-                retryDelay = min(retryDelay * 2, 30_000_000_000)
+                currentUploadBackoff = retryDelay
+                try? await Task.sleep(for: .seconds(retryDelay))
+                retryDelay = min(retryDelay * 2, 30)
             }
         }
         connectionState = .stopped
@@ -205,6 +240,14 @@ final class DriverLocationUploadCoordinator: ObservableObject {
     
     @discardableResult
     private func uploadPendingBatch(tripID: String, limit: Int = 20) async throws -> Bool {
+        guard !isDraining else {
+            return false
+        }
+        isDraining = true
+        defer {
+            isDraining = false
+        }
+        
         let queued = try queue.batch(for: tripID, limit: limit)
         refreshSnapshot()
         guard !queued.isEmpty else {
@@ -212,10 +255,15 @@ final class DriverLocationUploadCoordinator: ObservableObject {
             return false
         }
         connectionState = .uploading
+        AppLogger.debug("Upload attempted: events=\(queued.count)", category: .location)
         let response = try await service.uploadLocations(tripID: tripID, events: queued.map(\.event))
         try queue.remove(eventIDs: Set(response.acceptedEventIDs + response.duplicateEventIDs))
         queue.markUploadSuccess()
         refreshSnapshot()
+        currentUploadBackoff = 0
+        AppLogger.debug("Accepted event count: \(response.acceptedEventIDs.count)", category: .location)
+        AppLogger.debug("Duplicate event count: \(response.duplicateEventIDs.count)", category: .location)
+        AppLogger.debug("Queue remaining count: \(pendingEventCount)", category: .location)
         connectionState = .idle
         return true
     }
@@ -225,5 +273,9 @@ final class DriverLocationUploadCoordinator: ObservableObject {
         pendingEventCount = snapshot.pendingCount
         lastSuccessfulUpload = snapshot.lastSuccessfulUpload
         lastUploadError = snapshot.lastUploadError
+    }
+    
+    private var uploadInterval: TimeInterval {
+        isLowPowerModeEnabled ? configuration.lowPowerUploadInterval : configuration.normalUploadInterval
     }
 }

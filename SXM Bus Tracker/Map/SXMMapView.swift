@@ -13,6 +13,7 @@ struct SXMMapView: UIViewRepresentable {
     let selectedVehicleID: String?
     let recommendedPickupPoint: PickupPoint?
     let transferPoint: PickupPoint?
+    let walkingRoute: WalkingRoute?
     let centerOnUserRequestID: UUID?
     let fitTripRequestID: UUID?
     let passengerLocation: CLLocation?
@@ -57,6 +58,7 @@ struct SXMMapView: UIViewRepresentable {
         context.coordinator.applyRouteHighlightIfNeeded(on: style)
         context.coordinator.applyPickupFilterIfNeeded(on: style)
         context.coordinator.applyRecommendedPickupIfNeeded(on: style)
+        context.coordinator.applyWalkingRouteIfNeeded(on: style)
         context.coordinator.applyVehicleLayerIfNeeded(on: style)
         context.coordinator.handleFitTripRequestIfNeeded(on: uiView)
     }
@@ -76,6 +78,7 @@ struct SXMMapView: UIViewRepresentable {
         private var lastRouteHighlightKey: String?
         private var lastPickupFilterKey: String?
         private var lastRecommendedPickupKey: String?
+        private var lastWalkingRouteKey: String?
         private var lastVehicleLayerKey: String?
         private var lastHandledFitTripRequestID: UUID?
         private var lastNetworkDataVersion: String?
@@ -99,6 +102,7 @@ struct SXMMapView: UIViewRepresentable {
             applyRouteHighlightIfNeeded(on: style)
             applyPickupFilterIfNeeded(on: style)
             applyRecommendedPickupIfNeeded(on: style)
+            applyWalkingRouteIfNeeded(on: style)
             applyVehicleLayerIfNeeded(on: style)
         }
         
@@ -168,10 +172,21 @@ struct SXMMapView: UIViewRepresentable {
             lastRecommendedPickupKey = key
         }
         
+        func applyWalkingRouteIfNeeded(on style: MLNStyle) {
+            let key = walkingRouteStateKey
+            guard key != lastWalkingRouteKey else {
+                return
+            }
+            
+            WalkingRouteLayerManager.addOrUpdateWalkingRoute(parent.walkingRoute, on: style)
+            lastWalkingRouteKey = key
+        }
+        
         private func resetAppliedMapState() {
             lastRouteHighlightKey = nil
             lastPickupFilterKey = nil
             lastRecommendedPickupKey = nil
+            lastWalkingRouteKey = nil
             lastVehicleLayerKey = nil
             lastNetworkDataVersion = nil
         }
@@ -203,6 +218,20 @@ struct SXMMapView: UIViewRepresentable {
                 routeStateKey,
                 parent.selectedVehicleID ?? "",
                 vehiclesKey
+            ].joined(separator: "#")
+        }
+        
+        private var walkingRouteStateKey: String {
+            guard let walkingRoute = parent.walkingRoute else {
+                return "none"
+            }
+            return [
+                walkingRoute.source.rawValue,
+                walkingRoute.availability.rawValue,
+                String(format: "%.1f", walkingRoute.distanceMetres),
+                walkingRoute.coordinates.map { coordinate in
+                    String(format: "%.6f,%.6f", coordinate.latitude, coordinate.longitude)
+                }.joined(separator: "|")
             ].joined(separator: "#")
         }
         
@@ -342,8 +371,17 @@ struct SXMMapView: UIViewRepresentable {
                 heading: doubleValue(for: "heading", in: attributes),
                 speedMetresPerSecond: doubleValue(for: "speed_metres_per_second", in: attributes),
                 status: stringValue(for: "status", in: attributes),
-                lastSeenAt: Date(timeIntervalSince1970: lastSeenTimestamp)
+                lastSeenAt: Date(timeIntervalSince1970: lastSeenTimestamp),
+                serverReceivedAt: optionalDate(from: doubleValue(for: "server_received_at", in: attributes)),
+                tripID: stringValue(for: "trip_id", in: attributes).isEmpty ? nil : stringValue(for: "trip_id", in: attributes)
             )
+        }
+        
+        private func optionalDate(from timestamp: Double) -> Date? {
+            guard timestamp > 0 else {
+                return nil
+            }
+            return Date(timeIntervalSince1970: timestamp)
         }
         
         private func pickupPoint(from feature: MLNFeature) -> PickupPoint? {

@@ -33,13 +33,14 @@ final class LiveVehicleServiceStore: ObservableObject {
     private var lastLoggedForwardedRunningState: Bool?
     
     init(configuration: AppConfiguration) {
-        usesMockVehicleService = configuration.useMockVehicleService
-        if configuration.useMockVehicleService {
+        usesMockVehicleService = configuration.shouldUseMockVehicleService
+        if configuration.shouldUseMockVehicleService {
             provider = MockLiveVehicleService()
         } else {
             provider = RESTLiveVehicleService(
                 baseURL: configuration.apiBaseURL,
-                pollingInterval: configuration.liveVehiclePollingInterval
+                pollingInterval: configuration.liveVehiclePollingInterval,
+                staleVehicleThreshold: configuration.staleVehicleThreshold
             )
         }
         

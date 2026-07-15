@@ -19,10 +19,14 @@ struct VehicleDetailsView: View {
                 Section {
                     detailRow(title: "Vehicle", value: vehicle.publicVehicleCode)
                     detailRow(title: "Route ID", value: vehicle.routeID)
-                    detailRow(title: "Status", value: vehicle.status)
+                    detailRow(title: "Live Status", value: vehicle.status)
+                    detailRow(title: "Passenger Status", value: vehicle.operationalStatus.passengerDescription)
+                    if let passengerNote = vehicle.passengerNote, !passengerNote.isEmpty {
+                        detailRow(title: "Driver Note", value: passengerNote)
+                    }
                     detailRow(title: "Speed", value: String(format: "%.1f m/s", vehicle.speedMetresPerSecond))
                     detailRow(title: "Heading", value: String(format: "%.0f°", vehicle.heading))
-                    detailRow(title: "Last Update", value: vehicle.lastSeenAt.formatted(date: .abbreviated, time: .standard))
+                    detailRow(title: "Last Update", value: lastUpdatedText)
                 }
                 
                 Section(VehicleETAService.formattedEstimateLabel(for: etaResult)) {
@@ -72,5 +76,11 @@ struct VehicleDetailsView: View {
         }
         
         return VehicleETAService.formattedArrivalTime(for: etaResult)
+    }
+    
+    private var lastUpdatedText: String {
+        let relative = JourneyPresentationFormatter.lastUpdated(vehicle.lastSeenAt, relativeTo: Date())
+        let absolute = vehicle.lastSeenAt.formatted(date: .abbreviated, time: .standard)
+        return "\(relative) (\(absolute))"
     }
 }

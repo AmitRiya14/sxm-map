@@ -412,6 +412,6 @@ struct RouteRecommendationService {
     
     private func isActiveVehicle(_ vehicle: LiveVehicle) -> Bool {
         let normalizedStatus = vehicle.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalizedStatus == "in_service" || normalizedStatus == "active"
+        return (normalizedStatus == "in_service" || normalizedStatus == "active") && vehicle.operationalStatus.isEligibleForNewBoarding
     }
 }

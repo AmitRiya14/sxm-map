@@ -5,6 +5,7 @@ from app.schemas.driver import (
     ActiveDriverTripResponseDTO,
     DriverLocationUploadRequestDTO,
     DriverLocationUploadResponseDTO,
+    DriverOperationalStatusUpdateRequestDTO,
     DriverRouteDTO,
     DriverTripDTO,
     DriverVehicleDTO,
@@ -56,3 +57,12 @@ def end_trip(
     driver_service: DriverService = Depends(service),
 ) -> DriverTripDTO:
     return driver_service.end_trip(trip_id=trip_id, final_location=request.final_location if request else None)
+
+
+@router.patch("/trips/{trip_id}/operational-status", response_model=DriverTripDTO)
+def update_operational_status(
+    trip_id: str,
+    request: DriverOperationalStatusUpdateRequestDTO,
+    driver_service: DriverService = Depends(service),
+) -> DriverTripDTO:
+    return driver_service.update_operational_status(trip_id=trip_id, request=request)

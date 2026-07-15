@@ -11,6 +11,7 @@ struct ContentView: View {
     @StateObject private var viewModel = MapViewModel()
     @StateObject private var passengerLocationManager = PassengerLocationManager()
     @StateObject private var liveVehicleService = LiveVehicleServiceStore(configuration: .current)
+    @StateObject private var reportStore = PassengerReportStore()
     @State private var isShowingRouteSelection = false
     @State private var isShowingJourneyDetail = false
     @State private var isShowingSettings = false
@@ -18,6 +19,10 @@ struct ContentView: View {
     @State private var statusRefreshDate = Date()
     @State private var lastLoggedVehicleStatus: String?
     @State private var lastLoggedScenePhase: ScenePhase?
+    @State private var isShowingServiceAlerts = false
+    @State private var selectedServiceAlert: ServiceAlert?
+    @State private var isShowingProblemReport = false
+    @State private var isConfirmingJourneyCancel = false
     
     init(serviceAlertStore: ServiceAlertStore) {
         self.serviceAlertStore = serviceAlertStore
@@ -33,6 +38,7 @@ struct ContentView: View {
                        selectedVehicleID: viewModel.selectedVehicle?.id,
                        recommendedPickupPoint: viewModel.recommendedPickupPoint,
                        transferPoint: viewModel.transferPoint,
+                       walkingRoute: viewModel.walkingRouteToPickup,
                        centerOnUserRequestID: viewModel.centerOnUserRequestID,
                        fitTripRequestID: viewModel.fitTripRequestID,
                        passengerLocation: passengerLocationManager.latestReliableLocation)
@@ -59,6 +65,10 @@ struct ContentView: View {
                 
                 mapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: "Fit active trip", isEnabled: viewModel.hasActiveTrip) {
                     viewModel.requestFitTrip()
+                }
+                
+                mapControlButton(systemName: "exclamationmark.bubble", label: "Report a problem", isEnabled: true) {
+                    isShowingProblemReport = true
                 }
                 
                 mapControlButton(systemName: "person.crop.circle", label: "Passenger settings", isEnabled: true) {
@@ -98,7 +108,13 @@ struct ContentView: View {
                 }
                 
                 if !activeServiceAlerts.isEmpty {
-                    ServiceAlertBanner(alerts: activeServiceAlerts)
+                    Button {
+                        isShowingServiceAlerts = true
+                    } label: {
+                        ServiceAlertBanner(alerts: activeServiceAlerts)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Service alerts, \(activeServiceAlerts.count) active")
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                 }
@@ -109,7 +125,31 @@ struct ContentView: View {
             VStack {
                 Spacer()
                 
-                if let selectedRecommendation = viewModel.selectedRecommendation {
+                if let activeJourney = viewModel.activePassengerJourney {
+                    PassengerJourneyGuidanceCard(
+                        journey: activeJourney,
+                        activeRouteTitle: viewModel.activeJourneyLeg.map { JourneyPresentationFormatter.routeTitle($0.route) } ?? "Route not available",
+                        pickupName: viewModel.activeJourneyLeg?.boardingPickupPoint.name ?? "Pickup not available",
+                        pickupPoint: viewModel.activeJourneyLeg?.boardingPickupPoint,
+                        selectedVehicle: viewModel.selectedVehicle,
+                        suggestedVehicle: viewModel.suggestedJourneyVehicle,
+                        etaSeconds: viewModel.estimatedArrivalSeconds,
+                        lastVehicleUpdateTime: viewModel.lastLiveVehicleUpdateTime,
+                        onPrimaryAction: {
+                            viewModel.performPassengerJourneyPrimaryAction()
+                        },
+                        onSelectSuggestedVehicle: {
+                            if let vehicle = viewModel.suggestedJourneyVehicle {
+                                viewModel.selectJourneyVehicle(vehicle)
+                            }
+                        },
+                        onCancel: {
+                            isConfirmingJourneyCancel = true
+                        }
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 92)
+                } else if let selectedRecommendation = viewModel.selectedRecommendation {
                     ActiveTripCard(
                         recommendation: selectedRecommendation,
                         lastVehicleUpdateTime: viewModel.lastLiveVehicleUpdateTime,
@@ -200,6 +240,49 @@ struct ContentView: View {
             AccountSettingsView()
                 .environmentObject(session)
         }
+        .sheet(isPresented: $isShowingProblemReport) {
+            PassengerReportForm(
+                store: reportStore,
+                context: passengerReportContext,
+                onClose: {
+                    isShowingProblemReport = false
+                }
+            )
+        }
+        .sheet(isPresented: $isShowingServiceAlerts) {
+            NavigationView {
+                List(activeServiceAlerts) { alert in
+                    Button {
+                        selectedServiceAlert = alert
+                    } label: {
+                        ServiceAlertRow(alert: alert)
+                    }
+                }
+                .navigationTitle("Service Alerts")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") {
+                            isShowingServiceAlerts = false
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $selectedServiceAlert) { alert in
+            NavigationView {
+                List {
+                    Section(alert.severity.displayName) {
+                        Label(alert.title, systemImage: alert.severity.systemImageName)
+                            .font(.headline)
+                        Text(alert.message)
+                        Text(alert.affectedRouteIDs.isEmpty ? "All routes" : alert.affectedRouteIDs.joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .navigationTitle("Alert Details")
+            }
+        }
         .onChange(of: viewModel.selectedRecommendation) { _, selectedRecommendation in
             if selectedRecommendation == nil {
                 isShowingJourneyDetail = false
@@ -211,6 +294,18 @@ struct ContentView: View {
             }
         } message: {
             Text(locationAlertMessage ?? "")
+        }
+        .confirmationDialog(
+            "Cancel journey?",
+            isPresented: $isConfirmingJourneyCancel,
+            titleVisibility: .visible
+        ) {
+            Button("Cancel Journey", role: .destructive) {
+                viewModel.cancelActivePassengerJourney()
+            }
+            Button("Keep Journey", role: .cancel) {}
+        } message: {
+            Text("This clears the active passenger journey on this device.")
         }
         .onReceive(passengerLocationManager.$locationErrorMessage) { message in
             if let message, !message.isEmpty {
@@ -238,8 +333,11 @@ struct ContentView: View {
             )
         }
         .task {
+            serviceAlertStore.configureREST(baseURL: AppConfiguration.current.apiBaseURL)
             await networkStore.loadIfNeeded()
             if let result = networkStore.result { viewModel.applyNetworkResult(result) }
+            reportStore.configure(baseURL: AppConfiguration.current.apiBaseURL)
+            await serviceAlertStore.refreshPassengerAlerts(routeIDs: viewModel.selectedRouteIDs)
         }
         .onReceive(networkStore.$result.compactMap { $0 }) { result in
             viewModel.applyNetworkResult(result)
@@ -254,6 +352,7 @@ struct ContentView: View {
         .onChange(of: viewModel.selectedRouteIDs) { _, selectedRouteIDs in
             if scenePhase == .active {
                 liveVehicleService.startUpdates(for: selectedRouteIDs)
+                Task { await serviceAlertStore.refreshPassengerAlerts(routeIDs: selectedRouteIDs) }
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -320,6 +419,28 @@ struct ContentView: View {
     
     private var activeServiceAlerts: [ServiceAlert] {
         serviceAlertStore.activeAlerts(affecting: viewModel.selectedRouteIDs)
+            .sorted { lhs, rhs in
+                if lhs.severity.priority != rhs.severity.priority {
+                    return lhs.severity.priority < rhs.severity.priority
+                }
+                return lhs.startDate > rhs.startDate
+            }
+    }
+    
+    private var passengerReportContext: PassengerReportContext {
+        let pickupID = viewModel.selectedPickupPoint?.id ?? viewModel.recommendedPickupPoint?.id
+        let vehicleID = viewModel.selectedVehicle?.vehicleID
+        let tripID = viewModel.selectedVehicle?.tripID
+        let serviceAlertID = selectedServiceAlert?.id.uuidString
+        let source = viewModel.activePassengerJourney == nil ? "passenger_map" : "active_journey"
+        return PassengerReportContext(
+            routeID: viewModel.selectedRouteID,
+            pickupID: pickupID,
+            vehicleID: vehicleID,
+            tripID: tripID,
+            serviceAlertID: serviceAlertID,
+            source: source
+        )
     }
     
     private func logVehicleStatusIfNeeded(_ status: String) {
@@ -338,6 +459,7 @@ struct ContentView: View {
         switch newPhase {
         case .active:
             liveVehicleService.startUpdates(for: viewModel.selectedRouteIDs)
+            Task { await serviceAlertStore.refreshPassengerAlerts(routeIDs: viewModel.selectedRouteIDs) }
         case .inactive:
             break
         case .background:
@@ -445,23 +567,12 @@ private struct ServiceAlertBanner: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(alerts.prefix(2)) { alert in
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(alert.title)
-                            .font(.caption.weight(.semibold))
-                        Text(alert.message)
-                            .font(.caption2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } icon: {
-                    Image(systemName: alert.severity.systemImageName)
-                }
-                .accessibilityElement(children: .combine)
+            if let alert = alerts.first {
+                ServiceAlertRow(alert: alert)
             }
             
-            if alerts.count > 2 {
-                Text("\(alerts.count - 2) more local demo alerts")
+            if alerts.count > 1 {
+                Text("\(alerts.count) active alerts")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -470,5 +581,411 @@ private struct ServiceAlertBanner: View {
         .background(Color.white.opacity(0.96))
         .cornerRadius(8)
         .shadow(radius: 2)
+    }
+}
+
+private struct ServiceAlertRow: View {
+    let alert: ServiceAlert
+    
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(alert.severity.displayName): \(alert.title)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.primary)
+                Text(alert.message)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } icon: {
+            Image(systemName: alert.severity.systemImageName)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PassengerJourneyGuidanceCard: View {
+    let journey: PassengerJourney
+    let activeRouteTitle: String
+    let pickupName: String
+    let pickupPoint: PickupPoint?
+    let selectedVehicle: LiveVehicle?
+    let suggestedVehicle: LiveVehicle?
+    let etaSeconds: TimeInterval?
+    let lastVehicleUpdateTime: Date?
+    let onPrimaryAction: () -> Void
+    let onSelectSuggestedVehicle: () -> Void
+    let onCancel: () -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(journey.destinationDisplayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text(journey.state.displayName)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if journey.totalLegCount > 1 {
+                    Text("Leg \(journey.currentLegIndex) of \(journey.totalLegCount)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+            }
+            
+            Text(activeRouteTitle)
+                .font(.footnote.weight(.semibold))
+            Text("Pickup: \(pickupName)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Text(pickupGuidanceText)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Use caution and follow local pedestrian and traffic rules.")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(vehicleText)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Text("ETA: \(etaText)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Text(JourneyPresentationFormatter.lastUpdated(lastVehicleUpdateTime))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            
+            HStack {
+                Button(journey.state.primaryActionTitle, action: onPrimaryAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(journey.state.isTerminal || (journey.state == .waitingAtPickup && suggestedVehicle == nil))
+                if journey.state == .waitingAtPickup, suggestedVehicle != nil {
+                    Button("Use Suggested Bus", action: onSelectSuggestedVehicle)
+                        .buttonStyle(.bordered)
+                }
+                Button("Cancel", role: .destructive, action: onCancel)
+                    .buttonStyle(.bordered)
+                    .disabled(journey.state.isTerminal)
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.96))
+        .cornerRadius(8)
+        .shadow(radius: 4)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+    
+    private var vehicleText: String {
+        if let selectedVehicle {
+            return "\(selectedVehicle.publicVehicleCode): \(selectedVehicle.operationalStatus.passengerDescription)"
+        }
+        if let suggestedVehicle {
+            return "Suggested: \(suggestedVehicle.publicVehicleCode)"
+        }
+        return "No eligible bus selected"
+    }
+    
+    private var pickupGuidanceText: String {
+        guard let pickupPoint else {
+            return "Confirm the correct travel direction and wait in a safe, legal boarding area."
+        }
+        if let instructions = pickupPoint.boardingInstructions, !instructions.isEmpty {
+            return instructions
+        }
+        if let landmark = pickupPoint.boardingLandmark, !landmark.isEmpty {
+            return "Board at \(landmark). \(pickupPoint.sideOfRoad.guidanceText)"
+        }
+        if !pickupPoint.landmark.isEmpty {
+            return "Board near \(pickupPoint.landmark). \(pickupPoint.sideOfRoad.guidanceText)"
+        }
+        return pickupPoint.sideOfRoad.guidanceText
+    }
+    
+    private var etaText: String {
+        guard let etaSeconds else {
+            return "Not available"
+        }
+        let minutes = max(1, Int((etaSeconds / 60).rounded()))
+        return "\(minutes) min"
+    }
+}
+
+private struct PassengerReportForm: View {
+    @ObservedObject var store: PassengerReportStore
+    let context: PassengerReportContext
+    let onClose: () -> Void
+    @State private var category: PassengerReportCategory = .appProblem
+    @State private var description = ""
+    @State private var contactEmail = ""
+    @State private var contactConsent = false
+    
+    var body: some View {
+        NavigationView {
+            Form {
+                if let draft = store.failedDraft {
+                    Section("Saved Draft") {
+                        Text(draft.description)
+                            .font(.caption)
+                            .lineLimit(3)
+                        HStack {
+                            Button("Retry") {
+                                Task { await store.submit(draft) }
+                            }
+                            Button("Discard", role: .destructive) {
+                                store.discardDraft()
+                            }
+                        }
+                    }
+                }
+                
+                Section("Problem") {
+                    Picker("Category", selection: $category) {
+                        ForEach(PassengerReportCategory.allCases) { category in
+                            Text(category.displayName).tag(category)
+                        }
+                    }
+                    TextEditor(text: $description)
+                        .frame(minHeight: 120)
+                    Text("Do not include private information or precise location history.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                
+                Section("Optional Contact") {
+                    TextField("Email", text: $contactEmail)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Toggle("I agree Admin may use this email to follow up", isOn: $contactConsent)
+                        .disabled(contactEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                
+                if let confirmation = store.confirmationMessage {
+                    Section {
+                        Label(confirmation, systemImage: "checkmark.circle")
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                if let error = store.errorMessage {
+                    Section {
+                        Label(error, systemImage: "wifi.exclamationmark")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Report a Problem")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: onClose)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(store.isSubmitting ? "Sending..." : "Submit") {
+                        let draft = PassengerReportDraft(
+                            category: category,
+                            description: description,
+                            contactEmail: contactEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : contactEmail,
+                            contactConsent: contactConsent,
+                            context: context,
+                            clientTimestamp: Date()
+                        )
+                        Task {
+                            if await store.submit(draft) {
+                                description = ""
+                                contactEmail = ""
+                                contactConsent = false
+                            }
+                        }
+                    }
+                    .disabled(store.isSubmitting || description.trimmingCharacters(in: .whitespacesAndNewlines).count < 3)
+                }
+            }
+        }
+    }
+}
+
+enum PassengerReportCategory: String, Codable, CaseIterable, Identifiable {
+    case wrongRoute = "wrong_route"
+    case wrongPickupLocation = "wrong_pickup_location"
+    case unsafePickupArea = "unsafe_pickup_area"
+    case missingBus = "missing_bus"
+    case incorrectVehicleLocation = "incorrect_vehicle_location"
+    case incorrectETA = "incorrect_eta"
+    case serviceAlertIssue = "service_alert_issue"
+    case appProblem = "app_problem"
+    case other
+    
+    var id: String { rawValue }
+    
+    var displayName: String {
+        switch self {
+        case .wrongRoute: return "Wrong route"
+        case .wrongPickupLocation: return "Wrong pickup location"
+        case .unsafePickupArea: return "Unsafe pickup area"
+        case .missingBus: return "Missing bus"
+        case .incorrectVehicleLocation: return "Incorrect vehicle location"
+        case .incorrectETA: return "Incorrect ETA"
+        case .serviceAlertIssue: return "Service alert issue"
+        case .appProblem: return "App problem"
+        case .other: return "Other"
+        }
+    }
+}
+
+struct PassengerReportContext: Codable, Equatable {
+    var routeID: String?
+    var pickupID: String?
+    var vehicleID: String?
+    var tripID: String?
+    var serviceAlertID: String?
+    var source: String
+}
+
+struct PassengerReportDraft: Codable, Equatable {
+    var category: PassengerReportCategory
+    var description: String
+    var contactEmail: String?
+    var contactConsent: Bool
+    var context: PassengerReportContext
+    var clientTimestamp: Date
+}
+
+private struct PassengerReportRequestDTO: Encodable {
+    let category: PassengerReportCategory
+    let description: String
+    let contactEmail: String?
+    let contactConsent: Bool
+    let routeID: String?
+    let pickupID: String?
+    let vehicleID: String?
+    let tripID: String?
+    let serviceAlertID: String?
+    let source: String
+    let appVersion: String?
+    let appEnvironment: String
+    let clientTimestamp: Date
+    
+    enum CodingKeys: String, CodingKey {
+        case category
+        case description
+        case contactEmail = "contact_email"
+        case contactConsent = "contact_consent"
+        case routeID = "route_id"
+        case pickupID = "pickup_id"
+        case vehicleID = "vehicle_id"
+        case tripID = "trip_id"
+        case serviceAlertID = "service_alert_id"
+        case source
+        case appVersion = "app_version"
+        case appEnvironment = "app_environment"
+        case clientTimestamp = "client_timestamp"
+    }
+}
+
+private struct PassengerReportResponseDTO: Decodable {
+    let id: String
+    let status: String
+}
+
+@MainActor
+final class PassengerReportStore: ObservableObject {
+    @Published private(set) var failedDraft: PassengerReportDraft?
+    @Published private(set) var isSubmitting = false
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var confirmationMessage: String?
+    
+    private let apiClient: APIClient
+    private let defaults: UserDefaults
+    private let draftKey = "SXMLiveBus.FailedPassengerReportDraft.v1"
+    private var baseURL: URL?
+    
+    init(apiClient: APIClient = APIClient(), defaults: UserDefaults = .standard) {
+        self.apiClient = apiClient
+        self.defaults = defaults
+        failedDraft = Self.loadDraft(from: defaults, key: draftKey)
+    }
+    
+    func configure(baseURL: URL) {
+        self.baseURL = baseURL
+    }
+    
+    func submit(_ draft: PassengerReportDraft) async -> Bool {
+        guard !isSubmitting else {
+            return false
+        }
+        guard let baseURL else {
+            errorMessage = APIError.missingConfiguration.localizedDescription
+            saveDraft(draft)
+            return false
+        }
+        
+        isSubmitting = true
+        errorMessage = nil
+        confirmationMessage = nil
+        defer { isSubmitting = false }
+        
+        do {
+            let response: PassengerReportResponseDTO = try await apiClient.post(requestDTO(from: draft), to: endpoint(baseURL))
+            confirmationMessage = "Report received: \(response.id)"
+            if failedDraft == draft {
+                discardDraft()
+            }
+            return response.status == "received"
+        } catch {
+            errorMessage = error.localizedDescription
+            saveDraft(draft)
+            return false
+        }
+    }
+    
+    func discardDraft() {
+        failedDraft = nil
+        defaults.removeObject(forKey: draftKey)
+    }
+    
+    private func saveDraft(_ draft: PassengerReportDraft) {
+        failedDraft = draft
+        guard let data = try? JSONEncoder().encode(draft) else {
+            return
+        }
+        defaults.set(data, forKey: draftKey)
+    }
+    
+    private func requestDTO(from draft: PassengerReportDraft) -> PassengerReportRequestDTO {
+        PassengerReportRequestDTO(
+            category: draft.category,
+            description: draft.description,
+            contactEmail: draft.contactEmail,
+            contactConsent: draft.contactConsent,
+            routeID: draft.context.routeID,
+            pickupID: draft.context.pickupID,
+            vehicleID: draft.context.vehicleID,
+            tripID: draft.context.tripID,
+            serviceAlertID: draft.context.serviceAlertID,
+            source: draft.context.source,
+            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+            appEnvironment: AppConfiguration.current.environment.rawValue,
+            clientTimestamp: draft.clientTimestamp
+        )
+    }
+    
+    private func endpoint(_ baseURL: URL) -> URL {
+        baseURL
+            .appendingPathComponent("api")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("passenger-reports")
+    }
+    
+    private static func loadDraft(from defaults: UserDefaults, key: String) -> PassengerReportDraft? {
+        guard let data = defaults.data(forKey: key) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(PassengerReportDraft.self, from: data)
     }
 }

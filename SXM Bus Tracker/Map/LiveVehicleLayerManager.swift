@@ -126,6 +126,8 @@ struct LiveVehicleLayerManager {
                 "speed_metres_per_second": vehicle.speedMetresPerSecond,
                 "status": vehicle.status,
                 "last_seen_at": vehicle.lastSeenAt.timeIntervalSince1970,
+                "server_received_at": vehicle.serverReceivedAt?.timeIntervalSince1970 ?? 0,
+                "trip_id": vehicle.tripID ?? "",
                 "is_stale": vehicle.isStale
             ]
             return feature

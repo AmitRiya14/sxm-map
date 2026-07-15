@@ -1,8 +1,33 @@
-# SXMLiveBus Development Backend
+# SXMLiveBus Backend
 
-Small FastAPI backend for development authentication only.
+FastAPI backend for SXMLiveBus authentication, Driver trips, Passenger live vehicles, and lightweight Admin operations.
 
 ## Local Setup
+
+Supported Python: **3.11**. The Docker image and CI use a supported Python runtime, and local virtual environments should be recreated with Python 3.11 or newer. This backend uses Python 3.10+ syntax and does not support Python 3.9.
+
+Local virtual environment setup:
+
+```bash
+cd backend
+rm -rf .venv
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python -m pip install -r requirements.txt
+python --version
+which python
+python -m pip --version
+```
+
+If `python3.11` is unavailable on macOS, install or repair it with:
+
+```bash
+brew install python@3.11
+brew link --overwrite python@3.11
+```
+
+Docker setup:
 
 ```bash
 cd backend
@@ -40,6 +65,8 @@ Apply:
 
 ```bash
 docker compose run --rm api alembic upgrade head
+docker compose run --rm api alembic current
+docker compose run --rm api alembic history
 ```
 
 Rollback one revision:
@@ -63,11 +90,100 @@ docker compose run --rm api alembic revision --autogenerate -m "message"
 
 The JSON contract intentionally matches the iOS `AuthenticationDTOs.swift` nested `user.claims` shape.
 
+## Environment Configuration
+
+Use `.env.example` as the template and keep real `.env` files out of Git.
+
+Required variables:
+
+- `APP_ENV`: `development`, `staging`, or `production`
+- `DATABASE_URL`: SQLAlchemy database URL
+- `JWT_SECRET`: strong signing secret, never a placeholder outside development
+- `JWT_ALGORITHM`: currently `HS256`
+- `ACCESS_TOKEN_LIFETIME_SECONDS`
+- `REFRESH_TOKEN_LIFETIME_SECONDS`
+- `ALLOWED_CORS_ORIGINS`: comma-separated explicit origins
+- `LOG_LEVEL`: `DEBUG` allowed only outside production
+- `DEMO_SEED_ENABLED`: local demo seed intent flag
+- `LIVE_VEHICLE_MAX_AGE_SECONDS`
+- `TRIP_STALE_WARNING_SECONDS`
+- `TRIP_AUTO_EXPIRE_SECONDS`
+
+Development may use the Docker Compose Postgres database, local demo users, and local HTTP origins. Staging must use a separate database, restricted CORS, a strong JWT secret, and production-like settings. Production refuses startup if the JWT secret is a placeholder, CORS contains `*`, the database URL looks local/development, demo seeding is enabled, or `LOG_LEVEL=DEBUG`.
+
+Stale trip maintenance is explicit:
+
+```bash
+docker compose run --rm api python -m app.scripts.expire_stale_trips
+```
+
+This marks only eligible active trips as ended after `TRIP_AUTO_EXPIRE_SECONDS` without accepted locations.
+
+## Local Smoke Test
+
+After migrations and seed data:
+
+```bash
+docker compose run --rm api python -m app.scripts.seed_dev_users
+docker compose run --rm api python -m app.scripts.seed_demo_network
+docker compose up api
+python -m app.scripts.local_smoke_test
+```
+
+The smoke test validates health, seeded users, Driver login, trip start, location upload, operational status, Passenger live vehicles, Passenger report submission, Admin summary, Admin trip/report views, trip end, and removal from live vehicles.
+
+## Staging
+
+Use `backend/.env.staging.example` as a placeholder template. Actual staging deployment still requires a real HTTPS hostname, staging PostgreSQL credentials, and real staging secrets. Do not commit those values.
+
+Required staging values:
+
+- `APP_ENV=staging`
+- `DATABASE_URL` for a staging-only PostgreSQL database
+- strong non-placeholder `JWT_SECRET`
+- restricted `ALLOWED_CORS_ORIGINS`
+- `DEMO_SEED_ENABLED=false`
+- normal `LOG_LEVEL`, typically `INFO`
+- production-like stale/live thresholds
+
+Recommended staging requirements are documented in `backend/docs/staging-deployment-checklist.md`.
+
+Staging smoke test:
+
+```bash
+STAGING_BASE_URL=https://<staging-domain> \
+STAGING_DRIVER_EMAIL=<driver-email> \
+STAGING_DRIVER_PASSWORD=<driver-password> \
+STAGING_ADMIN_EMAIL=<admin-email> \
+STAGING_ADMIN_PASSWORD=<admin-password> \
+STAGING_TEST_VEHICLE_ID=<vehicle-id> \
+STAGING_TEST_ROUTE_ID=<route-id> \
+python -m app.scripts.staging_smoke_test
+```
+
+The staging smoke test starts and ends a test Driver trip. Run it only with explicit staging test accounts and a test vehicle.
+
+## CI
+
+GitHub Actions workflows:
+
+- `.github/workflows/backend-ci.yml`: Python 3.11, PostgreSQL service, dependency install, Alembic migration validation, full backend tests.
+- `.github/workflows/ios-build.yml`: macOS build-only iOS validation without signing credentials.
+
+Both workflows run on pushes to `main` and pull requests targeting `main`.
+
 ## iOS Development REST Mode
 
-The iOS app defaults to `localDemo` in Debug. To use this backend from the simulator, add these environment variables to the Xcode scheme:
+The iOS app selects its environment with `SXMLIVEBUS_APP_ENV`:
+
+- `localDevelopment`: local/LAN backend, `localDemo` or `developmentREST`, optional mock vehicles in Debug.
+- `staging`: HTTPS only, real REST auth, real live vehicles, no silent mock fallback.
+- `production`: HTTPS only, `productionREST`, no mock vehicles, and no `api.example.com` placeholder.
+
+For simulator development, add these environment variables to the Xcode scheme:
 
 ```text
+SXMLIVEBUS_APP_ENV=localDevelopment
 SXMLIVEBUS_AUTH_MODE=developmentREST
 SXMLIVEBUS_API_BASE_URL=http://127.0.0.1:8000
 ```
@@ -75,3 +191,9 @@ SXMLIVEBUS_API_BASE_URL=http://127.0.0.1:8000
 For a physical iPhone, set `SXMLIVEBUS_API_BASE_URL` to your Mac's LAN address, for example `http://<your-mac-lan-ip>:8000`. Do not commit a personal LAN IP.
 
 Local HTTP also needs a Debug-only App Transport Security exception for `localhost` and `127.0.0.1`, plus any temporary LAN host used for device testing. Keep the exception narrow and do not enable arbitrary loads in Release. This project currently uses generated Info.plist settings, so add the exception through Xcode build settings or a Debug-only Info.plist after closing any active automated project edits.
+
+## Admin Operations
+
+- `GET /health`: public process health, returns `{"status":"ok"}`
+- `GET /api/v1/admin/operations/summary`: Admin-only aggregate operational summary
+- `POST /api/v1/admin/operations/stale-trips/{trip_id}/expire`: Admin-only stale-trip action; the backend rechecks that the trip is still stale

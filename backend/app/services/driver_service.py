@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
@@ -6,18 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models.driver_trip import DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
+from app.models.driver_trip import DriverOperationalStatus, DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
 from app.models.transit_network import Route
 from app.models.user import User, UserRole
 from app.schemas.driver import (
     DriverLocationEventDTO,
     DriverLocationUploadResponseDTO,
+    DriverOperationalStatusUpdateRequestDTO,
     DriverRouteDTO,
     DriverTripDTO,
     DriverVehicleDTO,
 )
 from app.services.auth_service import AuthService
 from app.services.token_service import TokenService
+
+logger = logging.getLogger(__name__)
 
 
 class DriverService:
@@ -82,11 +86,15 @@ class DriverService:
             vehicle_id=vehicle.id,
             route_id=route.id,
             status=DriverTripStatus.active,
+            operational_status=DriverOperationalStatus.in_service,
+            passenger_note=None,
+            operational_status_updated_at=datetime.now(timezone.utc),
             started_at=datetime.now(timezone.utc),
         )
         self.db.add(trip)
         self.db.commit()
         self.db.refresh(trip)
+        logger.info("Driver trip started: trip_id=%s vehicle_id=%s route_id=%s", trip.id, vehicle.id, route.id)
         return self._trip_dto(trip)
 
     def upload_locations(self, trip_id: str, events: list[DriverLocationEventDTO]) -> DriverLocationUploadResponseDTO:
@@ -97,6 +105,7 @@ class DriverService:
         accepted: list[str] = []
         duplicates: list[str] = []
         now = datetime.now(timezone.utc)
+        logger.info("Location batch received: trip_id=%s count=%s", trip.id, len(events))
         for event in events:
             self._validate_location_time(event.recorded_at, now)
             existing = self.db.scalar(select(VehicleLocation).where(VehicleLocation.client_event_id == event.client_event_id))
@@ -120,6 +129,7 @@ class DriverService:
             trip.last_location_at = self._utc(event.recorded_at)
             accepted.append(event.client_event_id)
         self.db.commit()
+        logger.info("Location batch processed: trip_id=%s accepted=%s duplicates=%s", trip.id, len(accepted), len(duplicates))
         return DriverLocationUploadResponseDTO(accepted_event_ids=accepted, duplicate_event_ids=duplicates)
 
     def end_trip(self, trip_id: str, final_location: DriverLocationEventDTO | None = None) -> DriverTripDTO:
@@ -133,6 +143,20 @@ class DriverService:
         trip.ended_at = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(trip)
+        logger.info("Driver trip ended: trip_id=%s vehicle_id=%s", trip.id, trip.vehicle_id)
+        return self._trip_dto(trip)
+
+    def update_operational_status(self, trip_id: str, request: DriverOperationalStatusUpdateRequestDTO) -> DriverTripDTO:
+        trip = self._owned_trip(trip_id)
+        if trip.status != DriverTripStatus.active:
+            raise self._bad_request("Trip is not active.")
+
+        trip.operational_status = request.status
+        trip.passenger_note = request.passenger_note
+        trip.operational_status_updated_at = datetime.now(timezone.utc)
+        self.db.commit()
+        self.db.refresh(trip)
+        logger.info("Driver operational status updated: trip_id=%s status=%s", trip.id, request.status.value)
         return self._trip_dto(trip)
 
     def _driver_user(self) -> User:
@@ -181,6 +205,9 @@ class DriverService:
             started_at=trip.started_at,
             ended_at=trip.ended_at,
             last_location_at=trip.last_location_at,
+            operational_status=trip.operational_status.value,
+            passenger_note=trip.passenger_note,
+            operational_status_updated_at=trip.operational_status_updated_at,
         )
 
     def _vehicle_dto(self, vehicle: Vehicle) -> DriverVehicleDTO:

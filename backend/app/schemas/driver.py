@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.driver_trip import DriverOperationalStatus
+
 
 class DriverVehicleDTO(BaseModel):
     id: str
@@ -28,6 +30,9 @@ class DriverTripDTO(BaseModel):
     started_at: datetime
     ended_at: datetime | None = None
     last_location_at: datetime | None = None
+    operational_status: str = DriverOperationalStatus.in_service.value
+    passenger_note: str | None = None
+    operational_status_updated_at: datetime | None = None
 
 
 class ActiveDriverTripResponseDTO(BaseModel):
@@ -95,6 +100,23 @@ class DriverLocationUploadResponseDTO(BaseModel):
 
 class EndDriverTripRequestDTO(BaseModel):
     final_location: DriverLocationEventDTO | None = None
+
+
+class DriverOperationalStatusUpdateRequestDTO(BaseModel):
+    status: DriverOperationalStatus
+    passenger_note: str | None = Field(default=None, max_length=180)
+
+    @field_validator("passenger_note")
+    @classmethod
+    def clean_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.strip().split())
+        if not cleaned:
+            return None
+        if "<" in cleaned or ">" in cleaned:
+            raise ValueError("Passenger note cannot contain markup.")
+        return cleaned
 
 
 class ErrorResponseDTO(BaseModel):

@@ -47,7 +47,7 @@ struct WalkingStep: Identifiable, Codable, Equatable {
     }
 }
 
-struct WalkingRoute: Codable, Equatable {
+struct WalkingRoute: Equatable {
     let distanceMetres: CLLocationDistance
     let estimatedDurationSeconds: TimeInterval
     let coordinates: [CLLocationCoordinate2D]
@@ -58,6 +58,17 @@ struct WalkingRoute: Codable, Equatable {
     
     var isTurnByTurn: Bool {
         source == .realProvider && availability == .available && !steps.isEmpty
+    }
+    
+    static func == (lhs: WalkingRoute, rhs: WalkingRoute) -> Bool {
+        lhs.distanceMetres == rhs.distanceMetres
+            && lhs.estimatedDurationSeconds == rhs.estimatedDurationSeconds
+            && lhs.steps == rhs.steps
+            && lhs.source == rhs.source
+            && lhs.availability == rhs.availability
+            && lhs.message == rhs.message
+            && lhs.coordinates.map(\.latitude) == rhs.coordinates.map(\.latitude)
+            && lhs.coordinates.map(\.longitude) == rhs.coordinates.map(\.longitude)
     }
 }
 

@@ -5,7 +5,7 @@ from sqlalchemy import engine_from_config, pool
 
 from app.config import get_settings
 from app.database import Base
-from app.models import Destination, PickupPoint, RefreshToken, Route, RouteGeometry, RouteGroup, RouteTransfer, User
+from app.models import Destination, PickupPoint, RefreshToken, Route, RouteGeometry, RouteGroup, RouteTransfer, ServiceAlert, User
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

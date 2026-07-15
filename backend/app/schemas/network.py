@@ -52,6 +52,10 @@ class PickupPointResponse(BaseModel):
     id: str
     name: str
     landmark: str
+    side_of_road: str
+    boarding_landmark: str | None
+    boarding_instructions: str | None
+    safety_note: str | None
     latitude: float
     longitude: float
     direction: str

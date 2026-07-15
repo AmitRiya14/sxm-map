@@ -2,6 +2,7 @@ import Combine
 import SwiftUI
 
 struct DriverRootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var networkStore: TransitNetworkStore
     @StateObject private var viewModel = DriverViewModel()
@@ -34,16 +35,16 @@ struct DriverRootView: View {
         }
         .sheet(isPresented: $isShowingSettings) {
             AccountSettingsView(
-                roleChangeNote: viewModel.canEndTrip ? "Changing role or signing out will end the active demo trip." : nil,
+                roleChangeNote: viewModel.canEndTrip ? "Changing role or signing out will end the active trip." : nil,
                 requiresLeaveConfirmation: viewModel.canEndTrip,
                 onPrepareToLeaveRole: {
-                    viewModel.cleanup()
+                    await viewModel.endTrip()
                 }
             )
             .environmentObject(session)
         }
         .confirmationDialog(
-            "End demo trip?",
+            "End trip?",
             isPresented: $isShowingEndTripConfirmation,
             titleVisibility: .visible
         ) {
@@ -52,15 +53,15 @@ struct DriverRootView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This stops the local simulated driver updates and returns to setup.")
-        }
-        .onDisappear {
-            viewModel.cleanup()
+            Text("This stops driver location updates and returns to setup after the backend confirms the trip ended.")
         }
         .task {
             await configureDriverService()
             await networkStore.loadIfNeeded()
             if let result = networkStore.result { viewModel.applyNetworkResult(result) }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            viewModel.handleScenePhase(scenePhaseLogName(for: newPhase))
         }
         .onReceive(networkStore.$result.compactMap { $0 }) { result in
             viewModel.applyNetworkResult(result)
@@ -78,6 +79,15 @@ struct DriverRootView: View {
         }
         await viewModel.configure(service: service, driverProfile: profile)
     }
+    
+    private func scenePhaseLogName(for scenePhase: ScenePhase) -> String {
+        switch scenePhase {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
 }
 
 private struct DriverTripSetupView: View {
@@ -88,7 +98,7 @@ private struct DriverTripSetupView: View {
         List {
             Section("Driver") {
                 detailRow("Name", value: viewModel.driverProfile.displayName)
-                detailRow("GPS", value: "When-in-use only")
+                detailRow("GPS", value: "Stopped until trip starts")
                 detailRow("Connection", value: viewModel.connectionStatus.displayName)
                 detailRow("Trip", value: viewModel.tripStatus.displayName)
             }
@@ -151,7 +161,7 @@ private struct DriverTripSetupView: View {
                 }
                 .disabled(!viewModel.canStartTrip)
                 
-                Text("Foreground GPS only. Background location is not enabled.")
+                Text("Driver location starts only during an active trip.")
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -205,6 +215,7 @@ private struct ActiveDriverTripView: View {
     @ObservedObject var viewModel: DriverViewModel
     let onOpenSettings: () -> Void
     let onRequestEndTrip: () -> Void
+    @State private var statusPendingConfirmation: DriverOperationalStatus?
     
     var body: some View {
         TimelineView(.periodic(from: Date(), by: 1)) { context in
@@ -213,7 +224,7 @@ private struct ActiveDriverTripView: View {
                     Label("Backend Trip Active", systemImage: "checkmark.circle.fill")
                         .font(.title3.weight(.semibold))
                         .accessibilityLabel("Backend trip active")
-                    Text("Foreground-only tracking. Background location is not enabled.")
+                    Text(viewModel.backgroundTrackingStatusText == "Available" ? "Background tracking is available for this trip." : "Foreground tracking is active. Enable Always location permission for locked-screen tracking.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -225,15 +236,76 @@ private struct ActiveDriverTripView: View {
                     detailRow("Direction", value: viewModel.activeTripSession?.route.directionDisplayName ?? "Not available")
                 }
                 
+                Section("Passenger Status") {
+                    Picker("Status", selection: $viewModel.selectedOperationalStatus) {
+                        ForEach(DriverOperationalStatus.allCases) { status in
+                            Text(status.displayName).tag(status)
+                        }
+                    }
+                    .onChange(of: viewModel.selectedOperationalStatus) { _, status in
+                        if status.requiresDriverConfirmation {
+                            statusPendingConfirmation = status
+                        }
+                    }
+                    
+                    TextField("Optional passenger note", text: $viewModel.passengerStatusNote)
+                        .textInputAutocapitalization(.sentences)
+                        .disableAutocorrection(false)
+                    
+                    if let activeStatus = viewModel.activeTripSession?.operationalStatus {
+                        detailRow("Confirmed", value: activeStatus.displayName)
+                    }
+                    if let updatedAt = viewModel.activeTripSession?.operationalStatusUpdatedAt {
+                        detailRow("Updated", value: JourneyPresentationFormatter.lastUpdated(updatedAt, relativeTo: context.date))
+                    }
+                    if let error = viewModel.operationalStatusErrorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    
+                    Button {
+                        Task { await viewModel.saveOperationalStatus() }
+                    } label: {
+                        Label(viewModel.isSavingOperationalStatus ? "Saving..." : "Save Status", systemImage: "arrow.up.circle")
+                    }
+                    .disabled(!viewModel.canSaveOperationalStatus)
+                }
+                
                 Section("Trip") {
                     detailRow("Started", value: formattedStartTime)
                     detailRow("Elapsed", value: elapsedText(at: context.date))
                     detailRow("GPS", value: viewModel.gpsStatusText)
                     detailRow("Accuracy", value: viewModel.gpsAccuracyText)
+                    detailRow("Tracking", value: viewModel.trackingModeText)
+                    detailRow("Background", value: viewModel.backgroundTrackingStatusText)
+                    detailRow("Permission", value: viewModel.permissionStatusText)
+                    detailRow("Low Power", value: viewModel.lowPowerModeText)
                     detailRow("Connection", value: viewModel.connectionStatus.displayName)
                     detailRow("Last location", value: JourneyPresentationFormatter.lastUpdated(viewModel.lastLocationUpdate ?? viewModel.activeTripSession?.lastLocationAt, relativeTo: context.date))
                     detailRow("Last upload", value: JourneyPresentationFormatter.lastUpdated(viewModel.lastSuccessfulUpload, relativeTo: context.date))
+                    detailRow("Last upload error", value: viewModel.lastUploadError ?? "None")
+                    detailRow("Retry backoff", value: viewModel.uploadBackoffText)
                     detailRow("Pending queue", value: "\(viewModel.pendingOfflineUpdateCount)")
+                }
+                
+                if let reminder = viewModel.longRunningTripReminderText {
+                    Section("Reminder") {
+                        Label(reminder, systemImage: "clock.badge.exclamationmark")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                
+                if AppConfiguration.current.areDebugDiagnosticsVisible {
+                    Section("Diagnostics") {
+                        Text(viewModel.diagnosticsSummary)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 
                 Section {
@@ -241,20 +313,44 @@ private struct ActiveDriverTripView: View {
                         Label("End Trip", systemImage: "stop.circle")
                             .frame(maxWidth: .infinity)
                     }
-                    .accessibilityLabel("End active demo trip")
+                    .accessibilityLabel("End active trip")
                 }
             }
-            .navigationTitle("Active Trip")
-            .toolbar {
+        .navigationTitle("Active Trip")
+        .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button(action: onOpenSettings) {
                         Image(systemName: "person.crop.circle")
                     }
                     .accessibilityLabel("Driver settings")
                 }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         }
+        .confirmationDialog(
+            "Update passenger status?",
+            isPresented: Binding(
+                get: { statusPendingConfirmation != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        statusPendingConfirmation = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let status = statusPendingConfirmation {
+                Button("Use \(status.displayName)") {
+                    statusPendingConfirmation = nil
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                viewModel.selectedOperationalStatus = viewModel.activeTripSession?.operationalStatus ?? .inService
+                statusPendingConfirmation = nil
+            }
+        } message: {
+            Text("Passengers will see this status, but GPS tracking and the active trip continue until you end the trip.")
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
     }
     
     private var formattedStartTime: String {

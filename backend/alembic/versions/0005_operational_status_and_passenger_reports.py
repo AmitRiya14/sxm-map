@@ -1,6 +1,6 @@
 """operational status and passenger reports
 
-Revision ID: 0005_operational_status_and_passenger_reports
+Revision ID: 0005_ops_status_reports
 Revises: 0004_service_alerts
 """
 from typing import Sequence, Union
@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0005_operational_status_and_passenger_reports"
+revision: str = "0005_ops_status_reports"
 down_revision: Union[str, None] = "0004_service_alerts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

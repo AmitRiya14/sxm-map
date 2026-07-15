@@ -12,7 +12,19 @@ protocol DriverTripProviding {
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession?
     func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession
+}
+
+enum DriverTripServiceError: Error, LocalizedError, Equatable {
+    case inactiveOrExpiredTrip
+    
+    var errorDescription: String? {
+        switch self {
+        case .inactiveOrExpiredTrip:
+            return "Your previous trip was ended because no location updates were received for an extended period. Start a new trip when you are ready."
+        }
+    }
 }
 
 struct RESTDriverTripService: DriverTripProviding {
@@ -58,13 +70,33 @@ struct RESTDriverTripService: DriverTripProviding {
             return DriverLocationUploadResponseDTO(acceptedEventIDs: [], duplicateEventIDs: [])
         }
         let body = DriverLocationUploadRequestDTO(events: events)
-        return try await client.send(request(path: "trips/\(tripID)/locations", method: "POST", body: body))
+        do {
+            return try await client.send(request(path: "trips/\(tripID)/locations", method: "POST", body: body))
+        } catch let apiError as APIError {
+            if apiError.isInactiveTripStatus {
+                throw DriverTripServiceError.inactiveOrExpiredTrip
+            }
+            throw apiError
+        }
+    }
+    
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        let body = DriverOperationalStatusUpdateRequestDTO(status: status, passengerNote: passengerNote)
+        let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/operational-status", method: "PATCH", body: body))
+        return dto.session(driver: driver)
     }
     
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession {
         let body = EndDriverTripRequestDTO(finalLocation: finalLocation)
-        let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/end", method: "POST", body: body))
-        return dto.session(driver: driver)
+        do {
+            let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/end", method: "POST", body: body))
+            return dto.session(driver: driver)
+        } catch let apiError as APIError {
+            if apiError.isInactiveTripStatus {
+                throw DriverTripServiceError.inactiveOrExpiredTrip
+            }
+            throw apiError
+        }
     }
     
     private func request(path: String, method: String = "GET") -> URLRequest {
@@ -89,6 +121,17 @@ struct RESTDriverTripService: DriverTripProviding {
                 .appendingPathComponent("driver")
         ) { url, component in
             url.appendingPathComponent(String(component))
+        }
+    }
+}
+
+private extension APIError {
+    var isInactiveTripStatus: Bool {
+        switch self {
+        case .httpStatusCode(let statusCode):
+            return statusCode == 400 || statusCode == 404 || statusCode == 409
+        default:
+            return false
         }
     }
 }
@@ -130,6 +173,17 @@ final class LocalDemoDriverTripService: DriverTripProviding {
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO {
         activeTrip?.lastLocationAt = events.last?.recordedAt ?? activeTrip?.lastLocationAt
         return DriverLocationUploadResponseDTO(acceptedEventIDs: events.map(\.clientEventID), duplicateEventIDs: [])
+    }
+    
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        guard var trip = activeTrip else {
+            throw AuthenticationError.sessionRestorationFailed
+        }
+        trip.operationalStatus = status
+        trip.passengerNote = passengerNote
+        trip.operationalStatusUpdatedAt = Date()
+        activeTrip = trip
+        return trip
     }
     
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession {
