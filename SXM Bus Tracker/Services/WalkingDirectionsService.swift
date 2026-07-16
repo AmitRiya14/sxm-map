@@ -29,7 +29,7 @@ struct WalkingStep: Identifiable, Codable, Equatable {
     let instruction: String
     let distanceMetres: CLLocationDistance?
     let streetOrLandmarkName: String?
-    
+
     init(
         id: UUID = UUID(),
         order: Int,
@@ -55,11 +55,11 @@ struct WalkingRoute: Equatable {
     let source: WalkingDirectionsSource
     let availability: WalkingDirectionsAvailability
     let message: String?
-    
+
     var isTurnByTurn: Bool {
         source == .realProvider && availability == .available && !steps.isEmpty
     }
-    
+
     static func == (lhs: WalkingRoute, rhs: WalkingRoute) -> Bool {
         lhs.distanceMetres == rhs.distanceMetres
             && lhs.estimatedDurationSeconds == rhs.estimatedDurationSeconds
@@ -72,11 +72,129 @@ struct WalkingRoute: Equatable {
     }
 }
 
+struct WalkingRouteProgress: Equatable {
+    let projectedCoordinate: CLLocationCoordinate2D
+    let segmentIndex: Int
+    let progressDistanceMetres: CLLocationDistance
+    let totalDistanceMetres: CLLocationDistance
+    let remainingDistanceMetres: CLLocationDistance
+    let distanceFromRouteMetres: CLLocationDistance
+    let completedCoordinates: [CLLocationCoordinate2D]
+    let remainingCoordinates: [CLLocationCoordinate2D]
+    let currentStep: WalkingStep?
+    let distanceToCurrentStepMetres: CLLocationDistance?
+    let isNearPickup: Bool
+    let updatedAt: Date
+
+    static func == (lhs: WalkingRouteProgress, rhs: WalkingRouteProgress) -> Bool {
+        lhs.segmentIndex == rhs.segmentIndex
+            && lhs.progressDistanceMetres == rhs.progressDistanceMetres
+            && lhs.totalDistanceMetres == rhs.totalDistanceMetres
+            && lhs.remainingDistanceMetres == rhs.remainingDistanceMetres
+            && lhs.distanceFromRouteMetres == rhs.distanceFromRouteMetres
+            && lhs.currentStep == rhs.currentStep
+            && lhs.distanceToCurrentStepMetres == rhs.distanceToCurrentStepMetres
+            && lhs.isNearPickup == rhs.isNearPickup
+            && lhs.projectedCoordinate.latitude == rhs.projectedCoordinate.latitude
+            && lhs.projectedCoordinate.longitude == rhs.projectedCoordinate.longitude
+            && lhs.completedCoordinates.map(\.latitude) == rhs.completedCoordinates.map(\.latitude)
+            && lhs.completedCoordinates.map(\.longitude) == rhs.completedCoordinates.map(\.longitude)
+            && lhs.remainingCoordinates.map(\.latitude) == rhs.remainingCoordinates.map(\.latitude)
+            && lhs.remainingCoordinates.map(\.longitude) == rhs.remainingCoordinates.map(\.longitude)
+    }
+}
+
+struct WalkingRouteProgressEngine {
+    static func progress(
+        for location: CLLocation,
+        route: WalkingRoute,
+        now: Date = Date()
+    ) -> WalkingRouteProgress? {
+        let validCoordinates = route.coordinates.filter(CLLocationCoordinate2DIsValid)
+        guard validCoordinates.count >= 2,
+              let projection = RouteDistanceCalculator.project(coordinate: location.coordinate, on: validCoordinates) else {
+            return nil
+        }
+        let totalDistance = routeLength(validCoordinates)
+        guard totalDistance > 0 else {
+            return nil
+        }
+        let progressDistance = min(max(0, projection.progressAlongRouteMetres), totalDistance)
+        let split = splitRoute(validCoordinates, at: projection.closestCoordinate, segmentIndex: projection.segmentIndex)
+        let remaining = max(0, totalDistance - progressDistance)
+        let stepInfo = currentStep(for: route.steps, progressDistance: progressDistance)
+        return WalkingRouteProgress(
+            projectedCoordinate: projection.closestCoordinate,
+            segmentIndex: projection.segmentIndex,
+            progressDistanceMetres: progressDistance,
+            totalDistanceMetres: totalDistance,
+            remainingDistanceMetres: remaining,
+            distanceFromRouteMetres: projection.distanceFromRouteMetres,
+            completedCoordinates: split.completed,
+            remainingCoordinates: split.remaining,
+            currentStep: stepInfo.step,
+            distanceToCurrentStepMetres: stepInfo.distance,
+            isNearPickup: remaining <= 25,
+            updatedAt: now
+        )
+    }
+
+    static func splitRoute(
+        _ coordinates: [CLLocationCoordinate2D],
+        at projectedCoordinate: CLLocationCoordinate2D,
+        segmentIndex: Int
+    ) -> (completed: [CLLocationCoordinate2D], remaining: [CLLocationCoordinate2D]) {
+        let validCoordinates = coordinates.filter(CLLocationCoordinate2DIsValid)
+        guard validCoordinates.count >= 2 else {
+            return ([], [])
+        }
+        let clampedIndex = min(max(segmentIndex, 0), validCoordinates.count - 2)
+        var completed = Array(validCoordinates.prefix(clampedIndex + 1))
+        if completed.last.map({ !coordinatesEqual($0, projectedCoordinate) }) ?? true {
+            completed.append(projectedCoordinate)
+        }
+        var remaining = [projectedCoordinate]
+        remaining.append(contentsOf: validCoordinates.suffix(from: clampedIndex + 1))
+        return (completed, remaining)
+    }
+
+    static func routeLength(_ coordinates: [CLLocationCoordinate2D]) -> CLLocationDistance {
+        guard coordinates.count >= 2 else { return 0 }
+        var total: CLLocationDistance = 0
+        for index in 1..<coordinates.count {
+            total += CLLocation(latitude: coordinates[index - 1].latitude, longitude: coordinates[index - 1].longitude)
+                .distance(from: CLLocation(latitude: coordinates[index].latitude, longitude: coordinates[index].longitude))
+        }
+        return total
+    }
+
+    private static func currentStep(for steps: [WalkingStep], progressDistance: CLLocationDistance) -> (step: WalkingStep?, distance: CLLocationDistance?) {
+        let orderedSteps = steps.sorted { $0.order < $1.order }
+        guard !orderedSteps.isEmpty else {
+            return (nil, nil)
+        }
+        var accumulated: CLLocationDistance = 0
+        for step in orderedSteps {
+            let stepDistance = max(0, step.distanceMetres ?? 0)
+            let end = accumulated + stepDistance
+            if progressDistance <= end {
+                return (step, max(0, end - progressDistance))
+            }
+            accumulated = end
+        }
+        return (orderedSteps.last, 0)
+    }
+
+    private static func coordinatesEqual(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {
+        abs(lhs.latitude - rhs.latitude) < 0.000001 && abs(lhs.longitude - rhs.longitude) < 0.000001
+    }
+}
+
 struct WalkingDirectionsState: Equatable {
     let route: WalkingRoute?
     let isLoading: Bool
     let errorMessage: String?
-    
+
     static let idle = WalkingDirectionsState(route: nil, isLoading: false, errorMessage: nil)
 }
 
@@ -90,7 +208,7 @@ struct WalkingDirectionsConfiguration: Equatable {
     let apiKey: String?
     let requestTimeoutSeconds: TimeInterval
     let cacheDurationSeconds: TimeInterval
-    
+
     static var current: WalkingDirectionsConfiguration {
         let environment = ProcessInfo.processInfo.environment
         return WalkingDirectionsConfiguration(
@@ -105,7 +223,7 @@ struct WalkingDirectionsConfiguration: Equatable {
 
 struct FallbackWalkingDirectionsProvider: WalkingDirectionsProviding {
     private let walkingSpeedMetresPerSecond: CLLocationSpeed = 1.25
-    
+
     func walkingRoute(from origin: CLLocationCoordinate2D, to pickupPoint: PickupPoint) async -> WalkingRoute {
         WalkingDirectionsFactory.fallbackRoute(from: origin, to: pickupPoint)
     }
@@ -119,7 +237,18 @@ enum WalkingDirectionsFactory {
         }
         return FallbackWalkingDirectionsProvider()
     }
-    
+
+    static func provider(
+        appConfiguration: AppConfiguration,
+        authenticatedClient: AuthenticatedAPIClient?
+    ) -> WalkingDirectionsProviding {
+        guard appConfiguration.authenticationMode.usesRESTAuthentication,
+              let authenticatedClient else {
+            return FallbackWalkingDirectionsProvider()
+        }
+        return RESTWalkingDirectionsProvider(baseURL: appConfiguration.apiBaseURL, client: authenticatedClient)
+    }
+
     static func fallbackRoute(from origin: CLLocationCoordinate2D, to pickupPoint: PickupPoint) -> WalkingRoute {
         let pickupCoordinate = CLLocationCoordinate2D(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)
         let distance = CLLocation(latitude: origin.latitude, longitude: origin.longitude)
@@ -139,6 +268,186 @@ enum WalkingDirectionsFactory {
     }
 }
 
+struct RESTWalkingDirectionsProvider: WalkingDirectionsProviding {
+    let baseURL: URL
+    let client: AuthenticatedAPIClient
+
+    func walkingRoute(from origin: CLLocationCoordinate2D, to pickupPoint: PickupPoint) async -> WalkingRoute {
+        let fallback = WalkingDirectionsFactory.fallbackRoute(from: origin, to: pickupPoint)
+        guard let request = Self.request(baseURL: baseURL, origin: origin, pickupPoint: pickupPoint) else {
+            return fallback
+        }
+
+        do {
+            let response: WalkingDirectionsResponseDTO = try await client.send(request)
+            guard response.availability == .available else {
+                return fallbackRoute(from: fallback, message: response.message)
+            }
+            return response.walkingRoute(fallback: fallback)
+        } catch APIError.requestCancelled {
+            return fallback
+        } catch let apiError as APIError {
+            AppLogger.debug("Walking directions request failed: \(Self.safeMessage(for: apiError))", category: .network)
+            return fallback
+        } catch {
+            AppLogger.debug("Walking directions request failed", category: .network)
+            return fallback
+        }
+    }
+
+    static func request(baseURL: URL, origin: CLLocationCoordinate2D, pickupPoint: PickupPoint) -> URLRequest? {
+        var components = URLComponents(
+            url: baseURL
+                .appendingPathComponent("api")
+                .appendingPathComponent("v1")
+                .appendingPathComponent("walking-directions"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "origin_latitude", value: coordinateValue(origin.latitude)),
+            URLQueryItem(name: "origin_longitude", value: coordinateValue(origin.longitude)),
+            URLQueryItem(name: "destination_latitude", value: coordinateValue(pickupPoint.latitude)),
+            URLQueryItem(name: "destination_longitude", value: coordinateValue(pickupPoint.longitude)),
+            URLQueryItem(name: "pickup_point_id", value: pickupPoint.id)
+        ]
+        guard let url = components?.url else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private static func coordinateValue(_ value: Double) -> String {
+        String(format: "%.7f", value)
+    }
+
+    private static func safeMessage(for error: APIError) -> String {
+        switch error {
+        case .httpStatusCode(let statusCode):
+            switch statusCode {
+            case 401, 403:
+                return "authentication failed"
+            case 404, 422:
+                return "route unavailable"
+            case 429:
+                return "rate limited"
+            case 502, 503, 504:
+                return "provider unavailable"
+            default:
+                return "HTTP \(statusCode)"
+            }
+        case .decodingFailed:
+            return "decoding failed"
+        case .networkFailed:
+            return "network failed"
+        case .invalidURL:
+            return "invalid URL"
+        case .invalidResponse:
+            return "invalid response"
+        case .requestCancelled:
+            return "cancelled"
+        case .missingConfiguration:
+            return "missing configuration"
+        }
+    }
+
+    private func fallbackRoute(from fallback: WalkingRoute, message: String?) -> WalkingRoute {
+        WalkingRoute(
+            distanceMetres: fallback.distanceMetres,
+            estimatedDurationSeconds: fallback.estimatedDurationSeconds,
+            coordinates: fallback.coordinates,
+            steps: fallback.steps,
+            source: .straightLineFallback,
+            availability: .approximateOnly,
+            message: message ?? fallback.message
+        )
+    }
+}
+
+struct WalkingDirectionsResponseDTO: Decodable, Equatable {
+    let distanceMetres: Double
+    let durationSeconds: Double
+    let coordinates: [WalkingCoordinateDTO]
+    let steps: [WalkingStepDTO]
+    let source: String
+    let availability: WalkingDirectionsAvailability
+    let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case distanceMetres = "distance_metres"
+        case durationSeconds = "duration_seconds"
+        case coordinates
+        case steps
+        case source
+        case availability
+        case message
+    }
+
+    func walkingRoute(fallback: WalkingRoute) -> WalkingRoute {
+        let mappedCoordinates = coordinates
+            .map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            .filter(CLLocationCoordinate2DIsValid)
+        guard mappedCoordinates.count >= 2,
+              distanceMetres.isFinite,
+              distanceMetres > 0,
+              durationSeconds.isFinite,
+              durationSeconds > 0 else {
+            return fallback
+        }
+        return WalkingRoute(
+            distanceMetres: distanceMetres,
+            estimatedDurationSeconds: durationSeconds,
+            coordinates: mappedCoordinates,
+            steps: steps.map(\.walkingStep).sorted { $0.order < $1.order },
+            source: .realProvider,
+            availability: availability,
+            message: message ?? "Suggested walking route. Conditions may differ. Follow local signs and use caution."
+        )
+    }
+}
+
+struct WalkingCoordinateDTO: Decodable, Equatable {
+    let latitude: Double
+    let longitude: Double
+}
+
+struct WalkingStepDTO: Decodable, Equatable {
+    let order: Int
+    let maneuver: WalkingManeuver
+    let instruction: String
+    let distanceMetres: Double?
+    let streetOrLandmarkName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case order
+        case maneuver
+        case instruction
+        case distanceMetres = "distance_metres"
+        case streetOrLandmarkName = "street_or_landmark_name"
+    }
+
+    var walkingStep: WalkingStep {
+        WalkingStep(
+            order: order,
+            maneuver: maneuver,
+            instruction: instruction,
+            distanceMetres: distanceMetres,
+            streetOrLandmarkName: streetOrLandmarkName
+        )
+    }
+}
+
+extension WalkingManeuver {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        self = WalkingManeuver(rawValue: rawValue) ?? .fallback
+    }
+}
+
 enum JourneyInstructionStatus: String, Codable, Equatable {
     case upcoming
     case current
@@ -153,7 +462,7 @@ struct JourneyInstruction: Identifiable, Codable, Equatable {
     let distanceMetres: CLLocationDistance?
     let durationSeconds: TimeInterval?
     let landmark: String?
-    
+
     init(
         id: UUID = UUID(),
         title: String,
@@ -230,7 +539,7 @@ struct JourneyInstructionBuilder {
         ))
         return result
     }
-    
+
     private static func status(for target: PassengerJourneyState, current: PassengerJourneyState?) -> JourneyInstructionStatus {
         guard let current else { return .upcoming }
         if current == target { return .current }

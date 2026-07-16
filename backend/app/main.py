@@ -8,6 +8,7 @@ from app.api.v1.live_vehicles import router as live_vehicles_router
 from app.api.v1.network import router as network_router
 from app.api.v1.passenger_reports import router as passenger_reports_router
 from app.api.v1.service_alerts import router as service_alerts_router
+from app.api.v1.walking_directions import router as walking_directions_router
 from app.config import get_settings
 from app.schemas.auth import HealthResponse
 
@@ -28,6 +29,7 @@ app.include_router(live_vehicles_router)
 app.include_router(network_router)
 app.include_router(passenger_reports_router)
 app.include_router(service_alerts_router)
+app.include_router(walking_directions_router)
 
 
 @app.get("/health", response_model=HealthResponse)

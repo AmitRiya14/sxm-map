@@ -11,7 +11,7 @@ struct AppRootView: View {
         let remote = RESTTransitNetworkService(baseURL: AppConfiguration.current.apiBaseURL, client: session.makeAuthenticatedAPIClient())
         _networkStore = StateObject(wrappedValue: TransitNetworkStore(repository: TransitNetworkRepository(remote: remote)))
     }
-    
+
     var body: some View {
         Group {
             switch session.authenticationState {
@@ -37,7 +37,7 @@ struct AppRootView: View {
             await session.restoreSession()
         }
     }
-    
+
     @ViewBuilder
     private var authenticatedRoot: some View {
         if let user = session.authenticatedUser,
@@ -46,7 +46,13 @@ struct AppRootView: View {
             Group {
                 switch role {
                 case .passenger:
-                    ContentView(serviceAlertStore: serviceAlertStore)
+                    ContentView(
+                        serviceAlertStore: serviceAlertStore,
+                        walkingDirectionsProvider: WalkingDirectionsFactory.provider(
+                            appConfiguration: .current,
+                            authenticatedClient: session.makeAuthenticatedAPIClient()
+                        )
+                    )
                 case .driver:
                     DriverRootView()
                 case .admin:

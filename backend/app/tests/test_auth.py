@@ -28,6 +28,7 @@ from app.models.user import AccountStatus, User, UserRole
 from app.services.password_service import PasswordService
 from app.services.stale_trip_service import StaleTripService
 from app.services.token_service import TokenService
+from app.services.walking_directions_service import clear_walking_directions_cache
 
 
 @pytest.fixture()
@@ -1034,8 +1035,298 @@ def test_passenger_report_validation_and_admin_authorization(driver_client: Test
     assert driver_client.get("/api/v1/admin/passenger-reports", headers=driver_headers).status_code == 403
 
 
+def test_walking_directions_valid_request_returns_route_steps_and_uses_lon_lat_order(
+    network_client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = install_fake_walking_provider(monkeypatch)
+    configure_walking_settings(settings)
+    clear_walking_directions_cache()
+
+    response = walking_request(network_client)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source"] == "openrouteservice"
+    assert body["availability"] == "available"
+    assert body["distance_metres"] == 421.6
+    assert body["duration_seconds"] == 360.0
+    assert body["coordinates"][0] == {"latitude": 18.02985, "longitude": -63.06673}
+    assert body["coordinates"][1] == {"latitude": 18.0302, "longitude": -63.068}
+    assert body["steps"][0]["maneuver"] == "start"
+    assert body["steps"][1]["maneuver"] == "turnLeft"
+    assert body["steps"][2]["maneuver"] == "turnRight"
+    assert body["steps"][3]["maneuver"] == "continueStraight"
+    assert body["steps"][4]["maneuver"] == "arrive"
+    assert fake_client.calls[0]["json"]["coordinates"] == [[-63.06673, 18.02985], [-63.07, 18.0315]]
+    assert fake_client.calls[0]["headers"]["Authorization"] == "test-openrouteservice-key"
+
+
+def test_walking_directions_invalid_coordinate_ranges(network_client: TestClient, settings: Settings) -> None:
+    configure_walking_settings(settings)
+    response = walking_request(network_client, origin_latitude=91)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "origin_latitude is out of range."
+
+
+def test_walking_directions_rejects_nan_and_infinite_values(network_client: TestClient, settings: Settings) -> None:
+    configure_walking_settings(settings)
+
+    nan_response = walking_request(network_client, origin_latitude="nan")
+    infinite_response = walking_request(network_client, origin_latitude="inf")
+
+    assert nan_response.status_code == 422
+    assert nan_response.json()["detail"] == "origin_latitude must be finite."
+    assert infinite_response.status_code == 422
+    assert infinite_response.json()["detail"] == "origin_latitude must be finite."
+
+
+def test_walking_directions_rejects_identical_origin_destination(network_client: TestClient, settings: Settings) -> None:
+    configure_walking_settings(settings)
+    response = walking_request(
+        network_client,
+        destination_latitude=18.02985,
+        destination_longitude=-63.06673,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Origin and destination must be different."
+
+
+def test_walking_directions_rejects_excessive_distance(network_client: TestClient, settings: Settings) -> None:
+    configure_walking_settings(settings)
+    settings.walking_directions_max_distance_metres = 100
+
+    response = walking_request(network_client)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Requested walking route is too long."
+
+
+def test_walking_directions_pickup_point_validation(
+    network_client: TestClient,
+    db_session: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_fake_walking_provider(monkeypatch)
+    configure_walking_settings(settings)
+    clear_walking_directions_cache()
+    pickup = db_session.scalar(select(PickupPoint).where(PickupPoint.is_active.is_(True)))
+    assert pickup is not None
+
+    valid_response = walking_request(
+        network_client,
+        destination_latitude=pickup.latitude,
+        destination_longitude=pickup.longitude,
+        pickup_point_id=pickup.id,
+    )
+    missing_response = walking_request(network_client, pickup_point_id="missing-pickup")
+    mismatch_response = walking_request(
+        network_client,
+        destination_latitude=pickup.latitude + 0.02,
+        destination_longitude=pickup.longitude,
+        pickup_point_id=pickup.id,
+    )
+
+    assert valid_response.status_code == 200
+    assert missing_response.status_code == 404
+    assert missing_response.json()["detail"] == "Pickup point not found."
+    assert mismatch_response.status_code == 422
+    assert mismatch_response.json()["detail"] == "Destination does not match pickup point coordinates."
+
+
+def test_walking_directions_missing_api_key_returns_service_unavailable(network_client: TestClient, settings: Settings) -> None:
+    configure_walking_settings(settings, api_key="")
+
+    response = walking_request(network_client)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Walking directions are temporarily unavailable."
+
+
+def test_walking_directions_timeout_rate_limit_and_auth_failures(
+    network_client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_walking_settings(settings)
+    clear_walking_directions_cache()
+    install_fake_walking_provider(monkeypatch, timeout=True)
+    assert walking_request(network_client).status_code == 504
+
+    clear_walking_directions_cache()
+    install_fake_walking_provider(monkeypatch, status_code=429)
+    assert walking_request(network_client).status_code == 429
+
+    clear_walking_directions_cache()
+    install_fake_walking_provider(monkeypatch, status_code=401)
+    response = walking_request(network_client)
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Walking directions provider authentication failed."
+
+
+def test_walking_directions_malformed_provider_response_and_empty_geometry(
+    network_client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_walking_settings(settings)
+    clear_walking_directions_cache()
+    install_fake_walking_provider(monkeypatch, payload={"features": []})
+    assert walking_request(network_client).status_code == 502
+
+    clear_walking_directions_cache()
+    payload = walking_provider_payload()
+    payload["features"][0]["geometry"]["coordinates"] = []
+    install_fake_walking_provider(monkeypatch, payload=payload)
+    response = walking_request(network_client)
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Walking directions provider returned empty geometry."
+
+
+def test_walking_directions_cache_prevents_duplicate_provider_calls(
+    network_client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = install_fake_walking_provider(monkeypatch)
+    configure_walking_settings(settings)
+    clear_walking_directions_cache()
+
+    first = walking_request(network_client)
+    second = walking_request(network_client, origin_latitude=18.0298501, origin_longitude=-63.0667301)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert len(fake_client.calls) == 1
+
+
+def test_walking_directions_response_does_not_expose_api_key(
+    network_client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    install_fake_walking_provider(monkeypatch, status_code=401)
+    configure_walking_settings(settings, api_key="super-secret-openrouteservice-key")
+    clear_walking_directions_cache()
+
+    response = walking_request(network_client)
+
+    assert response.status_code == 502
+    assert "super-secret-openrouteservice-key" not in response.text
+    assert "super-secret-openrouteservice-key" not in caplog.text
+
+
 def login_header(client: TestClient, email: str) -> dict[str, str]:
     return auth_header(login(client, email).json()["access_token"])
+
+
+def configure_walking_settings(settings: Settings, api_key: str = "test-openrouteservice-key") -> None:
+    settings.walking_directions_provider = "openrouteservice"
+    settings.walking_directions_base_url = "https://provider.example"
+    settings.walking_directions_api_key = api_key
+    settings.walking_directions_timeout_seconds = 10
+    settings.walking_directions_cache_seconds = 300
+    settings.walking_directions_max_distance_metres = 10_000
+
+
+def walking_request(client: TestClient, **overrides):
+    params = {
+        "origin_latitude": 18.02985,
+        "origin_longitude": -63.06673,
+        "destination_latitude": 18.03150,
+        "destination_longitude": -63.07000,
+    }
+    params.update(overrides)
+    return client.get(
+        "/api/v1/walking-directions",
+        params=params,
+        headers=login_header(client, "passenger.dev@sxmlivebus.local"),
+    )
+
+
+def walking_provider_payload() -> dict:
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [
+                        [-63.06673, 18.02985],
+                        [-63.06800, 18.03020],
+                        [-63.07000, 18.03150],
+                    ],
+                },
+                "properties": {
+                    "summary": {"distance": 421.6, "duration": 360.0},
+                    "segments": [
+                        {
+                            "steps": [
+                                {"instruction": "Head northeast", "distance": 30.0, "name": "Start", "type": 11},
+                                {"instruction": "Turn left", "distance": 120.0, "name": "Airport Road", "type": 0},
+                                {"instruction": "Turn right", "distance": 90.0, "name": "Union Road", "type": 1},
+                                {"instruction": "Continue straight", "distance": 160.0, "name": "Union Road", "type": 6},
+                                {"instruction": "Arrive", "distance": 21.6, "name": "Pickup area", "type": 10},
+                            ]
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+
+
+class FakeProviderResponse:
+    def __init__(self, status_code: int, payload: dict | None = None) -> None:
+        self.status_code = status_code
+        self._payload = payload if payload is not None else walking_provider_payload()
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class FakeAsyncClient:
+    calls: list[dict] = []
+    status_code = 200
+    payload: dict | None = None
+    timeout = False
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout_value = timeout
+
+    async def __aenter__(self) -> "FakeAsyncClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def post(self, url: str, json: dict, headers: dict) -> FakeProviderResponse:
+        import httpx
+
+        if self.timeout:
+            raise httpx.TimeoutException("timeout")
+        self.calls.append({"url": url, "json": json, "headers": headers, "timeout": self.timeout_value})
+        return FakeProviderResponse(self.status_code, self.payload)
+
+
+def install_fake_walking_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int = 200,
+    payload: dict | None = None,
+    timeout: bool = False,
+) -> type[FakeAsyncClient]:
+    FakeAsyncClient.calls = []
+    FakeAsyncClient.status_code = status_code
+    FakeAsyncClient.payload = payload
+    FakeAsyncClient.timeout = timeout
+    monkeypatch.setattr("app.services.walking_directions_service.httpx.AsyncClient", FakeAsyncClient)
+    return FakeAsyncClient
 
 
 def seed_test_vehicles(db: Session) -> None:

@@ -55,7 +55,14 @@ final class MapViewModel: ObservableObject {
     @Published private(set) var recentDestinationIDs: [String] = []
     @Published private(set) var activePassengerJourney: PassengerJourney?
     @Published private(set) var walkingRouteToPickup: WalkingRoute?
-    
+    @Published private(set) var walkingRouteProgress: WalkingRouteProgress?
+    @Published private(set) var isRecalculatingWalkingRoute = false
+    @Published private(set) var walkingRerouteWarningMessage: String?
+    @Published private(set) var walkingRouteOriginCoordinate: CLLocationCoordinate2D?
+    @Published private(set) var walkingStartDraftCoordinate: CLLocationCoordinate2D?
+    @Published private(set) var isAdjustingWalkingStart = false
+    @Published private(set) var walkingStartAdjustmentErrorMessage: String?
+
     private(set) var destinationCatalog: DestinationCatalog
     private var routeRecommendationService: RouteRecommendationService
     private(set) var routeGeometries: [String: RouteGeometry]
@@ -67,67 +74,90 @@ final class MapViewModel: ObservableObject {
     private var lastRecommendationVehicleSignature: String?
     private let passengerPreferencesStore: PassengerPreferencesStore
     private let passengerJourneyStore: PassengerJourneyStore
-    
+    private var walkingDirectionsProvider: WalkingDirectionsProviding
+    private var walkingRouteRequestTask: Task<Void, Never>?
+    private var lastWalkingRouteRequestPickupID: String?
+    private var lastWalkingRouteRequestLocation: CLLocation?
+    private var lastWalkingRouteRequestOrigin: CLLocationCoordinate2D?
+    private var lastWalkingRouteRequestDate: Date?
+    private var furthestConfirmedWalkingProgressMetres: CLLocationDistance = 0
+    private var walkingOffRouteCandidateCount = 0
+    private var hasStartedWalkingRouteProgress = false
+    private var walkingRerouteTask: Task<Void, Never>?
+    private var lastWalkingRerouteDate: Date?
+    private var lastWalkingRerouteOrigin: CLLocationCoordinate2D?
+    private let walkingRouteMovementThresholdMetres: CLLocationDistance = 35
+    private let walkingRouteRefreshCooldown: TimeInterval = 20
+    private let maximumManualWalkingOriginDistanceMetres: CLLocationDistance = 250
+    private let walkingProgressBackwardToleranceMetres: CLLocationDistance = 10
+    private let walkingProgressMaximumAccuracyMetres: CLLocationAccuracy = 75
+    private let walkingOffRouteBaseThresholdMetres: CLLocationDistance = 30
+    private let walkingOffRouteRequiredUpdates = 3
+    private let walkingRerouteCooldown: TimeInterval = 20
+    private let walkingNearPickupDistanceMetres: CLLocationDistance = 25
+    private let walkingStartedProgressThresholdMetres: CLLocationDistance = 15
+
     var selectedRouteID: String? {
         selectedRoute?.routeID
     }
-    
+
     var selectedRouteIDs: [String] {
         if let selectedRecommendation {
             return selectedRecommendation.legs.map(\.routeID)
         }
-        
+
         return selectedRouteID.map { [$0] } ?? []
     }
-    
+
     var selectedRouteIDSet: Set<String> {
         Set(selectedRouteIDs)
     }
-    
+
     var filteredDestinations: [Destination] {
         destinationCatalog.filteredDestinations(matching: destinationSearchText)
     }
-    
+
     var hasActiveTrip: Bool {
         selectedRecommendation != nil || activePassengerJourney != nil
     }
-    
+
     var activeJourneyLeg: RouteRecommendationLeg? {
         selectedRecommendation?.legs.first { $0.legIndex == activeJourneyLegIndex }
             ?? selectedRecommendation?.legs.first
     }
-    
+
     var canReturnToPreviousJourneyLeg: Bool {
         guard let selectedRecommendation else {
             return false
         }
-        
+
         return activeJourneyLegIndex > (selectedRecommendation.legs.map(\.legIndex).min() ?? 1)
     }
-    
+
     var canAdvanceToNextJourneyLeg: Bool {
         guard let selectedRecommendation else {
             return false
         }
-        
+
         return activeJourneyLegIndex < (selectedRecommendation.legs.map(\.legIndex).max() ?? activeJourneyLegIndex)
     }
-    
+
     var selectedReverseRoute: BusRoute? {
         guard selectedRecommendation?.legs.count ?? 0 <= 1 else {
             return nil
         }
-        
+
         guard let reverseRouteID = selectedRoute?.reverseRouteID else {
             return nil
         }
-        
+
         return availableRoutes.first { $0.routeID == reverseRouteID && $0.isActive }
     }
-    
+
     init(
         destinationCatalog: DestinationCatalog? = nil,
-        routeRecommendationService: RouteRecommendationService? = nil
+        routeRecommendationService: RouteRecommendationService? = nil,
+        walkingDirectionsProvider: WalkingDirectionsProviding? = nil
     ) {
         let bundledGeometries = RouteGeometry.loadBundledGeometries()
         self.destinationCatalog = destinationCatalog ?? DestinationCatalog()
@@ -135,6 +165,7 @@ final class MapViewModel: ObservableObject {
         self.routeGeometries = bundledGeometries
         self.passengerPreferencesStore = PassengerPreferencesStore()
         self.passengerJourneyStore = PassengerJourneyStore()
+        self.walkingDirectionsProvider = walkingDirectionsProvider ?? FallbackWalkingDirectionsProvider()
         availableRoutes = Self.loadBundledRoutes()
         pickupPoints = Self.loadBundledPickupPoints()
         loadPassengerPreferences()
@@ -168,20 +199,20 @@ final class MapViewModel: ObservableObject {
         if selectedDestination != nil { calculateRecommendations() }
         prunePassengerPreferences()
     }
-    
+
     func requestCenterOnUser() {
         centerOnUserRequestID = UUID()
     }
-    
+
     func requestFitTrip() {
         fitTripRequestID = UUID()
     }
-    
+
     func selectManualRoute(_ route: BusRoute) {
         clearTripStateKeepingManualRoute()
         selectedRoute = route
     }
-    
+
     func toggleFavoriteRoute(_ route: BusRoute) {
         if favoriteRouteIDs.contains(route.routeID) {
             favoriteRouteIDs.removeAll { $0 == route.routeID }
@@ -190,35 +221,108 @@ final class MapViewModel: ObservableObject {
         }
         savePassengerPreferences()
     }
-    
+
     func isFavoriteRoute(_ route: BusRoute) -> Bool {
         favoriteRouteIDs.contains(route.routeID)
     }
-    
+
     var favoriteRoutes: [BusRoute] {
         favoriteRouteIDs.compactMap { routeID in availableRoutes.first { $0.routeID == routeID && $0.isActive } }
     }
-    
+
     func reverseSelectedRoute() {
         guard let reverseRoute = selectedReverseRoute else {
             return
         }
-        
+
         clearTripStateKeepingManualRoute()
         selectedRoute = reverseRoute
     }
-    
+
     func clearManualRouteSelection() {
         clearTrip()
     }
-    
+
     func updateNearestPickupPoint(passengerLocation: CLLocation?) {
         latestPassengerLocation = passengerLocation
+        updateWalkingRouteProgress(with: passengerLocation)
         refreshWalkingRouteToPickup()
         recalculateNearestPickupPoint(force: false)
         refreshRecommendationIfNeeded()
     }
-    
+
+    func configureWalkingDirectionsProvider(_ provider: WalkingDirectionsProviding) {
+        walkingDirectionsProvider = provider
+        lastWalkingRouteRequestPickupID = nil
+        lastWalkingRouteRequestLocation = nil
+        lastWalkingRouteRequestOrigin = nil
+        lastWalkingRouteRequestDate = nil
+        walkingRouteRequestTask?.cancel()
+        walkingRouteRequestTask = nil
+        refreshWalkingRouteToPickup(force: true)
+    }
+
+    func beginWalkingStartAdjustment() {
+        guard activePassengerJourney?.state == .headingToPickup,
+              let passengerLocation = latestPassengerLocation,
+              CLLocationCoordinate2DIsValid(passengerLocation.coordinate) else {
+            walkingStartAdjustmentErrorMessage = "Current location is not available yet."
+            return
+        }
+        isAdjustingWalkingStart = true
+        walkingStartAdjustmentErrorMessage = nil
+        walkingStartDraftCoordinate = walkingRouteOriginCoordinate ?? activePassengerJourney?.walkingOriginCoordinate ?? passengerLocation.coordinate
+    }
+
+    func moveWalkingStartDraft(to coordinate: CLLocationCoordinate2D) {
+        guard isAdjustingWalkingStart else { return }
+        guard isValidFiniteCoordinate(coordinate) else {
+            walkingStartAdjustmentErrorMessage = "Choose a valid starting point."
+            return
+        }
+        walkingStartDraftCoordinate = coordinate
+        walkingStartAdjustmentErrorMessage = nil
+    }
+
+    func confirmWalkingStartAdjustment() {
+        guard isAdjustingWalkingStart,
+              let passengerLocation = latestPassengerLocation,
+              let coordinate = walkingStartDraftCoordinate else {
+            return
+        }
+        guard isValidManualWalkingOrigin(coordinate, actualPassengerLocation: passengerLocation) else {
+            walkingStartAdjustmentErrorMessage = "Choose a starting point closer to your current location."
+            return
+        }
+        isAdjustingWalkingStart = false
+        walkingStartAdjustmentErrorMessage = nil
+        walkingRouteOriginCoordinate = coordinate
+        updateActiveJourneyWalkingOrigin(coordinate)
+        refreshWalkingRouteToPickup(force: true)
+    }
+
+    func resetWalkingStartToCurrentLocation() {
+        guard let passengerLocation = latestPassengerLocation else {
+            walkingStartAdjustmentErrorMessage = "Current location is not available yet."
+            return
+        }
+        walkingStartDraftCoordinate = passengerLocation.coordinate
+        walkingRouteOriginCoordinate = nil
+        updateActiveJourneyWalkingOrigin(nil)
+        lastWalkingRouteRequestPickupID = nil
+        lastWalkingRouteRequestOrigin = nil
+        walkingStartAdjustmentErrorMessage = nil
+        if !isAdjustingWalkingStart {
+            refreshWalkingRouteToPickup(force: true)
+        }
+    }
+
+    func cancelWalkingStartAdjustment() {
+        isAdjustingWalkingStart = false
+        walkingStartDraftCoordinate = nil
+        walkingStartAdjustmentErrorMessage = nil
+    }
+
     func updateLiveVehicles(_ vehicles: [LiveVehicle]) {
         latestLiveVehicles = vehicles
         lastLiveVehicleUpdateTime = Date()
@@ -230,22 +334,22 @@ final class MapViewModel: ObservableObject {
         recalculateETA()
         refreshRecommendationIfNeeded(vehicleOnly: true)
     }
-    
+
     func updateLiveVehicleLoadingState(isLoading: Bool, errorMessage: String?, lastSuccessfulUpdate: Date?) {
         isLoadingLiveVehicles = isLoading
         userFacingErrorMessage = errorMessage
         lastLiveVehicleUpdateTime = lastSuccessfulUpdate ?? lastLiveVehicleUpdateTime
     }
-    
+
     var etaDestinationPickupPoint: PickupPoint? {
         selectedPickupPoint ?? recommendedPickupPoint ?? nearestPickupPoint
     }
-    
+
     func presentDestinationSearch() {
         tripSelectionState = .browsingDestinations
         isDestinationSearchPresented = true
     }
-    
+
     func selectDestination(_ destination: Destination) {
         selectedDestination = destination
         recordRecentDestination(destination)
@@ -255,7 +359,7 @@ final class MapViewModel: ObservableObject {
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
     }
-    
+
     func toggleFavoriteDestination(_ destination: Destination) {
         if favoriteDestinationIDs.contains(destination.id) {
             favoriteDestinationIDs.removeAll { $0 == destination.id }
@@ -264,31 +368,31 @@ final class MapViewModel: ObservableObject {
         }
         savePassengerPreferences()
     }
-    
+
     func isFavoriteDestination(_ destination: Destination) -> Bool {
         favoriteDestinationIDs.contains(destination.id)
     }
-    
+
     var favoriteDestinations: [Destination] {
         favoriteDestinationIDs.compactMap { destinationCatalog.destination(withID: $0) }
     }
-    
+
     var recentDestinations: [Destination] {
         recentDestinationIDs.compactMap { destinationCatalog.destination(withID: $0) }
     }
-    
+
     func clearRecentDestinations() {
         recentDestinationIDs = []
         savePassengerPreferences()
     }
-    
+
     func calculateRecommendations() {
         guard let selectedDestination else {
             routeRecommendations = []
             recommendationErrorMessage = nil
             return
         }
-        
+
         let response = routeRecommendationService.recommendations(
             for: selectedDestination,
             passengerLocation: latestPassengerLocation,
@@ -296,13 +400,13 @@ final class MapViewModel: ObservableObject {
             pickupPoints: pickupPoints,
             liveVehicles: latestLiveVehicles
         )
-        
+
         routeRecommendations = response.recommendations
         recommendationErrorMessage = response.emptyStateMessage
         lastRecommendationLocation = latestPassengerLocation
         lastRecommendationVehicleSignature = recommendationVehicleSignature
     }
-    
+
     func selectRecommendation(_ recommendation: RouteRecommendation) {
         selectedRecommendation = recommendation
         activeJourneyLegIndex = 1
@@ -315,44 +419,44 @@ final class MapViewModel: ObservableObject {
         refreshWalkingRouteToPickup()
         fitTripRequestID = UUID()
     }
-    
+
     func selectJourneyRecommendation(_ recommendation: RouteRecommendation) {
         selectRecommendation(recommendation)
     }
-    
+
     func activateJourneyLeg(_ legIndex: Int) {
         guard selectedRecommendation?.legs.contains(where: { $0.legIndex == legIndex }) == true else {
             return
         }
-        
+
         activeJourneyLegIndex = legIndex
         applyActiveJourneyLeg()
     }
-    
+
     func advanceToNextLeg() {
         activateJourneyLeg(activeJourneyLegIndex + 1)
     }
-    
+
     func returnToPreviousLeg() {
         activateJourneyLeg(activeJourneyLegIndex - 1)
     }
-    
+
     func journeyLegStatus(for leg: RouteRecommendationLeg) -> JourneyLegProgressStatus {
         if leg.legIndex < activeJourneyLegIndex {
             return .completed
         }
-        
+
         if leg.legIndex == activeJourneyLegIndex {
             return .active
         }
-        
+
         return .upcoming
     }
-    
+
     func clearJourney() {
         cancelActivePassengerJourney()
     }
-    
+
     var eligibleJourneyVehicles: [LiveVehicle] {
         guard let activeLeg = activeJourneyLeg else {
             return []
@@ -361,7 +465,7 @@ final class MapViewModel: ObservableObject {
             .filter { $0.routeID == activeLeg.routeID && $0.isEligibleForNewBoarding }
             .sorted { first, second in first.lastSeenAt > second.lastSeenAt }
     }
-    
+
     var suggestedJourneyVehicle: LiveVehicle? {
         if let approachingVehicle,
            eligibleJourneyVehicles.contains(where: { $0.id == approachingVehicle.id }) {
@@ -369,7 +473,7 @@ final class MapViewModel: ObservableObject {
         }
         return eligibleJourneyVehicles.first
     }
-    
+
     func selectJourneyVehicle(_ vehicle: LiveVehicle) {
         guard var journey = activePassengerJourney,
               eligibleJourneyVehicles.contains(where: { $0.id == vehicle.id }) else {
@@ -383,7 +487,7 @@ final class MapViewModel: ObservableObject {
         activePassengerJourney = journey
         passengerJourneyStore.save(journey)
     }
-    
+
     func performPassengerJourneyPrimaryAction() {
         guard var journey = activePassengerJourney else {
             return
@@ -423,7 +527,7 @@ final class MapViewModel: ObservableObject {
         refreshWalkingRouteToPickup()
         persistOrClearCompletedPassengerJourney(journey)
     }
-    
+
     func cancelActivePassengerJourney() {
         if var journey = activePassengerJourney {
             journey.state = .cancelled
@@ -433,11 +537,11 @@ final class MapViewModel: ObservableObject {
         passengerJourneyStore.clear()
         clearTrip()
     }
-    
+
     func refreshActiveJourney() {
         refreshRecommendationIfNeeded(vehicleOnly: true)
     }
-    
+
     func clearTrip() {
         selectedDestination = nil
         selectedRecommendation = nil
@@ -455,9 +559,19 @@ final class MapViewModel: ObservableObject {
         lastRecommendationVehicleSignature = nil
         activePassengerJourney = nil
         walkingRouteToPickup = nil
+        walkingRouteRequestTask?.cancel()
+        walkingRouteRequestTask = nil
+        walkingRerouteTask?.cancel()
+        walkingRerouteTask = nil
+        isRecalculatingWalkingRoute = false
+        walkingRerouteWarningMessage = nil
+        walkingRouteProgress = nil
+        furthestConfirmedWalkingProgressMetres = 0
+        walkingOffRouteCandidateCount = 0
+        clearWalkingOriginState()
         passengerJourneyStore.clear()
     }
-    
+
     private func clearTripStateKeepingManualRoute() {
         selectedDestination = nil
         selectedRecommendation = nil
@@ -473,8 +587,18 @@ final class MapViewModel: ObservableObject {
         lastRecommendationLocation = nil
         lastRecommendationVehicleSignature = nil
         walkingRouteToPickup = nil
+        walkingRouteRequestTask?.cancel()
+        walkingRouteRequestTask = nil
+        walkingRerouteTask?.cancel()
+        walkingRerouteTask = nil
+        isRecalculatingWalkingRoute = false
+        walkingRerouteWarningMessage = nil
+        walkingRouteProgress = nil
+        furthestConfirmedWalkingProgressMetres = 0
+        walkingOffRouteCandidateCount = 0
+        clearWalkingOriginState()
     }
-    
+
     private func recordRecentDestination(_ destination: Destination) {
         guard destination.isAvailable else {
             return
@@ -484,7 +608,7 @@ final class MapViewModel: ObservableObject {
         recentDestinationIDs = Array(recentDestinationIDs.prefix(8))
         savePassengerPreferences()
     }
-    
+
     private func loadPassengerPreferences() {
         let preferences = passengerPreferencesStore.load()
         favoriteDestinationIDs = preferences.favoriteDestinationIDs
@@ -492,7 +616,7 @@ final class MapViewModel: ObservableObject {
         recentDestinationIDs = preferences.recentDestinationIDs
         prunePassengerPreferences()
     }
-    
+
     private func savePassengerPreferences() {
         passengerPreferencesStore.save(
             PassengerPreferences(
@@ -502,7 +626,7 @@ final class MapViewModel: ObservableObject {
             )
         )
     }
-    
+
     private func prunePassengerPreferences() {
         let destinationIDs = Set(destinationCatalog.destinations.map(\.id))
         let routeIDs = Set(availableRoutes.map(\.routeID))
@@ -518,38 +642,38 @@ final class MapViewModel: ObservableObject {
             savePassengerPreferences()
         }
     }
-    
+
     func showRouteOptionsAgain() {
         guard selectedDestination != nil else {
             return
         }
-        
+
         calculateRecommendations()
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
     }
-    
+
     func refreshRecommendationIfNeeded(vehicleOnly: Bool = false) {
         guard selectedDestination != nil else {
             return
         }
-        
+
         let movedEnough: Bool
         if let latestPassengerLocation, let lastRecommendationLocation {
             movedEnough = latestPassengerLocation.distance(from: lastRecommendationLocation) >= 25
         } else {
             movedEnough = latestPassengerLocation != nil && lastRecommendationLocation == nil
         }
-        
+
         let vehicleSignature = recommendationVehicleSignature
         let vehiclesChanged = vehicleSignature != lastRecommendationVehicleSignature
-        
+
         guard movedEnough || vehiclesChanged else {
             return
         }
-        
+
         calculateRecommendations()
-        
+
         if let selectedRecommendation,
            let refreshedSelection = routeRecommendations.first(where: { $0.id == selectedRecommendation.id }) {
             self.selectedRecommendation = refreshedSelection
@@ -557,7 +681,7 @@ final class MapViewModel: ObservableObject {
             recalculateETA()
         }
     }
-    
+
     private func startPassengerJourney(from recommendation: RouteRecommendation) {
         let journey = PassengerJourney(
             id: UUID().uuidString,
@@ -567,6 +691,8 @@ final class MapViewModel: ObservableObject {
             selectedRouteDirections: recommendation.legs.map(\.direction),
             recommendedPickupID: recommendation.legs.first?.boardingPickupPoint.id,
             transferPickupID: recommendation.transferDeparturePickupPoint?.id,
+            walkingOriginLatitude: nil,
+            walkingOriginLongitude: nil,
             destinationLatitude: recommendation.destination.coordinate?.latitude,
             destinationLongitude: recommendation.destination.coordinate?.longitude,
             selectedVehicleID: nil,
@@ -581,7 +707,7 @@ final class MapViewModel: ObservableObject {
         activePassengerJourney = journey
         passengerJourneyStore.save(journey)
     }
-    
+
     private func restorePassengerJourneyIfPossible() {
         guard var journey = passengerJourneyStore.load(),
               !journey.state.isTerminal,
@@ -593,6 +719,7 @@ final class MapViewModel: ObservableObject {
         }
         journey.restoredFromPersistence = true
         activePassengerJourney = journey
+        walkingRouteOriginCoordinate = journey.walkingOriginCoordinate
         selectedDestination = destinationCatalog.destination(withID: journey.destinationID)
         selectedRoute = journey.selectedRouteIDs.first.flatMap { routeID in availableRoutes.first { $0.routeID == routeID } }
         selectedPickupPoint = journey.recommendedPickupID.flatMap { pickupID in pickupPoints.first { $0.id == pickupID } }
@@ -600,7 +727,7 @@ final class MapViewModel: ObservableObject {
         tripSelectionState = .activeTrip
         refreshWalkingRouteToPickup()
     }
-    
+
     private func refreshPassengerJourneyWithLiveVehicles() {
         guard var journey = activePassengerJourney else {
             return
@@ -623,45 +750,329 @@ final class MapViewModel: ObservableObject {
         refreshWalkingRouteToPickup()
         passengerJourneyStore.save(journey)
     }
-    
+
     private func persistOrClearCompletedPassengerJourney(_ journey: PassengerJourney) {
         if journey.state.isTerminal {
+            clearWalkingOriginState()
+            walkingRerouteTask?.cancel()
+            walkingRerouteTask = nil
+            isRecalculatingWalkingRoute = false
+            walkingRouteProgress = nil
             passengerJourneyStore.clear()
         } else {
             passengerJourneyStore.save(journey)
         }
     }
-    
+
     private func applyActiveJourneyLeg() {
         guard let selectedRecommendation,
               let activeLeg = selectedRecommendation.legs.first(where: { $0.legIndex == activeJourneyLegIndex }) ?? selectedRecommendation.legs.first else {
             return
         }
-        
+        let previousPickupID = selectedPickupPoint?.id
+
         selectedRoute = activeLeg.route
         recommendedPickupPoint = selectedRecommendation.legs.first?.boardingPickupPoint
         transferPoint = selectedRecommendation.transferArrivalPickupPoint
         transferDeparturePickupPoint = selectedRecommendation.transferDeparturePickupPoint
         selectedPickupPoint = activeLeg.boardingPickupPoint
+        if let previousPickupID,
+           previousPickupID != activeLeg.boardingPickupPoint.id {
+            updateActiveJourneyWalkingOrigin(nil)
+            clearWalkingOriginState()
+            walkingRouteToPickup = nil
+            walkingRouteProgress = nil
+            walkingRerouteTask?.cancel()
+            walkingRerouteTask = nil
+            isRecalculatingWalkingRoute = false
+        }
         recalculateETA()
         refreshWalkingRouteToPickup()
     }
-    
-    private func refreshWalkingRouteToPickup() {
+
+    private func refreshWalkingRouteToPickup(force: Bool = false) {
         guard activePassengerJourney?.state == .headingToPickup,
               let passengerLocation = latestPassengerLocation,
               let pickupPoint = activeJourneyLeg?.boardingPickupPoint ?? recommendedPickupPoint ?? selectedPickupPoint,
               CLLocationCoordinate2DIsValid(passengerLocation.coordinate) else {
             walkingRouteToPickup = nil
+            walkingRouteRequestTask?.cancel()
+            walkingRouteRequestTask = nil
             return
         }
-        
-        walkingRouteToPickup = WalkingDirectionsFactory.fallbackRoute(
-            from: passengerLocation.coordinate,
-            to: pickupPoint
-        )
+
+        let origin = resolvedWalkingRouteOrigin(actualPassengerLocation: passengerLocation)
+        walkingRouteOriginCoordinate = activePassengerJourney?.walkingOriginCoordinate
+        let fallback = WalkingDirectionsFactory.fallbackRoute(from: origin, to: pickupPoint)
+        if walkingRouteToPickup == nil || walkingRouteToPickup?.availability == .approximateOnly {
+            walkingRouteToPickup = fallback
+        }
+
+        guard shouldRequestWalkingRoute(for: passengerLocation, origin: origin, pickupPoint: pickupPoint, force: force) else {
+            return
+        }
+        if force {
+            walkingRouteRequestTask?.cancel()
+            walkingRouteRequestTask = nil
+        }
+        guard walkingRouteRequestTask == nil else {
+            return
+        }
+
+        let provider = walkingDirectionsProvider
+        let pickupID = pickupPoint.id
+        let requestOrigin = origin
+        walkingRouteRequestTask = Task { [weak self] in
+            let route = await provider.walkingRoute(from: requestOrigin, to: pickupPoint)
+            await MainActor.run {
+                guard let self else { return }
+                self.walkingRouteRequestTask = nil
+                guard !Task.isCancelled else {
+                    return
+                }
+                guard self.activePassengerJourney?.state == .headingToPickup,
+                      (self.activeJourneyLeg?.boardingPickupPoint.id ?? self.recommendedPickupPoint?.id ?? self.selectedPickupPoint?.id) == pickupID else {
+                    return
+                }
+                self.walkingRouteToPickup = route
+                self.resetWalkingRouteProgress(for: route)
+                self.updateWalkingRouteProgress(with: self.latestPassengerLocation)
+                self.lastWalkingRouteRequestPickupID = pickupID
+                self.lastWalkingRouteRequestLocation = passengerLocation
+                self.lastWalkingRouteRequestOrigin = requestOrigin
+                self.lastWalkingRouteRequestDate = Date()
+                self.fitTripRequestID = UUID()
+            }
+        }
     }
-    
+
+    private func shouldRequestWalkingRoute(for passengerLocation: CLLocation, origin: CLLocationCoordinate2D, pickupPoint: PickupPoint, force: Bool) -> Bool {
+        if force || lastWalkingRouteRequestPickupID != pickupPoint.id || !coordinatesMatch(lastWalkingRouteRequestOrigin, origin) {
+            return true
+        }
+        guard let lastWalkingRouteRequestLocation,
+              let lastWalkingRouteRequestDate else {
+            return true
+        }
+        let movedEnough = passengerLocation.distance(from: lastWalkingRouteRequestLocation) >= walkingRouteMovementThresholdMetres
+        let cooldownElapsed = Date().timeIntervalSince(lastWalkingRouteRequestDate) >= walkingRouteRefreshCooldown
+        return movedEnough && cooldownElapsed
+    }
+
+    private func updateWalkingRouteProgress(with passengerLocation: CLLocation?) {
+        guard activePassengerJourney?.state == .headingToPickup,
+              let passengerLocation,
+              let route = walkingRouteToPickup,
+              route.coordinates.count >= 2 else {
+            walkingRouteProgress = nil
+            walkingOffRouteCandidateCount = 0
+            return
+        }
+        guard passengerLocation.horizontalAccuracy >= 0,
+              passengerLocation.horizontalAccuracy <= walkingProgressMaximumAccuracyMetres else {
+            walkingOffRouteCandidateCount = 0
+            return
+        }
+        guard var progress = WalkingRouteProgressEngine.progress(for: passengerLocation, route: route) else {
+            return
+        }
+        let previousProgress = furthestConfirmedWalkingProgressMetres
+        if progress.progressDistanceMetres + walkingProgressBackwardToleranceMetres < previousProgress {
+            evaluateOffRoute(location: passengerLocation, progress: progress)
+            return
+        }
+        if let existingProgress = walkingRouteProgress,
+           progress.progressDistanceMetres > existingProgress.progressDistanceMetres {
+            let elapsed = max(1, progress.updatedAt.timeIntervalSince(existingProgress.updatedAt))
+            let maximumLikelyProgress = existingProgress.progressDistanceMetres + (elapsed * 3.0) + 30
+            if progress.progressDistanceMetres > maximumLikelyProgress,
+               progress.distanceFromRouteMetres > 10 {
+                evaluateOffRoute(location: passengerLocation, progress: progress)
+                return
+            }
+        }
+        if progress.progressDistanceMetres < previousProgress {
+            progress = progressAtFurthestConfirmedPoint(route: route, fallback: progress)
+        }
+        walkingRouteProgress = progress
+        furthestConfirmedWalkingProgressMetres = max(furthestConfirmedWalkingProgressMetres, progress.progressDistanceMetres)
+        if progress.progressDistanceMetres >= walkingStartedProgressThresholdMetres {
+            hasStartedWalkingRouteProgress = true
+        }
+        evaluateOffRoute(location: passengerLocation, progress: progress)
+    }
+
+    private func progressAtFurthestConfirmedPoint(route: WalkingRoute, fallback: WalkingRouteProgress) -> WalkingRouteProgress {
+        guard let coordinate = coordinate(on: route.coordinates, at: furthestConfirmedWalkingProgressMetres),
+              let projected = WalkingRouteProgressEngine.progress(
+                for: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
+                route: route
+              ) else {
+            return fallback
+        }
+        return projected
+    }
+
+    private func evaluateOffRoute(location: CLLocation, progress: WalkingRouteProgress) {
+        guard !progress.isNearPickup,
+              let pickupLocation = pickupLocationForActiveLeg(),
+              location.distance(from: pickupLocation) > walkingNearPickupDistanceMetres,
+              walkingRouteRequestTask == nil,
+              walkingRerouteTask == nil else {
+            walkingOffRouteCandidateCount = 0
+            return
+        }
+        if activePassengerJourney?.walkingOriginCoordinate != nil,
+           !hasStartedWalkingRouteProgress {
+            walkingOffRouteCandidateCount = 0
+            return
+        }
+        let threshold = max(walkingOffRouteBaseThresholdMetres, location.horizontalAccuracy * 1.5)
+        guard progress.distanceFromRouteMetres > threshold else {
+            walkingOffRouteCandidateCount = 0
+            return
+        }
+        walkingOffRouteCandidateCount += 1
+        guard walkingOffRouteCandidateCount >= walkingOffRouteRequiredUpdates else {
+            return
+        }
+        requestWalkingRerouteFromCurrentLocation(location)
+    }
+
+    private func requestWalkingRerouteFromCurrentLocation(_ location: CLLocation) {
+        guard let pickupPoint = activeJourneyLeg?.boardingPickupPoint ?? recommendedPickupPoint ?? selectedPickupPoint,
+              activePassengerJourney?.state == .headingToPickup,
+              walkingRerouteTask == nil else {
+            return
+        }
+        if let lastWalkingRerouteDate,
+           Date().timeIntervalSince(lastWalkingRerouteDate) < walkingRerouteCooldown {
+            return
+        }
+        if let lastWalkingRerouteOrigin,
+           CLLocation(latitude: lastWalkingRerouteOrigin.latitude, longitude: lastWalkingRerouteOrigin.longitude)
+            .distance(from: location) < 10 {
+            return
+        }
+        isRecalculatingWalkingRoute = true
+        walkingRerouteWarningMessage = nil
+        walkingOffRouteCandidateCount = 0
+        let provider = walkingDirectionsProvider
+        let origin = location.coordinate
+        let pickupID = pickupPoint.id
+        lastWalkingRerouteDate = Date()
+        lastWalkingRerouteOrigin = origin
+        walkingRerouteTask = Task { [weak self] in
+            let route = await provider.walkingRoute(from: origin, to: pickupPoint)
+            await MainActor.run {
+                guard let self else { return }
+                self.walkingRerouteTask = nil
+                self.isRecalculatingWalkingRoute = false
+                guard !Task.isCancelled,
+                      self.activePassengerJourney?.state == .headingToPickup,
+                      (self.activeJourneyLeg?.boardingPickupPoint.id ?? self.recommendedPickupPoint?.id ?? self.selectedPickupPoint?.id) == pickupID else {
+                    return
+                }
+                guard route.source == .realProvider, route.availability == .available else {
+                    self.walkingRerouteWarningMessage = "Could not recalculate walking route. Keep following the previous route or adjust the starting point."
+                    return
+                }
+                self.updateActiveJourneyWalkingOrigin(nil)
+                self.walkingRouteOriginCoordinate = nil
+                self.walkingRouteToPickup = route
+                self.resetWalkingRouteProgress(for: route)
+                self.updateWalkingRouteProgress(with: self.latestPassengerLocation)
+                self.fitTripRequestID = UUID()
+            }
+        }
+    }
+
+    private func resetWalkingRouteProgress(for route: WalkingRoute?) {
+        furthestConfirmedWalkingProgressMetres = 0
+        walkingOffRouteCandidateCount = 0
+        hasStartedWalkingRouteProgress = false
+        walkingRouteProgress = nil
+        if let route,
+           let passengerLocation = latestPassengerLocation {
+            walkingRouteProgress = WalkingRouteProgressEngine.progress(for: passengerLocation, route: route)
+            furthestConfirmedWalkingProgressMetres = walkingRouteProgress?.progressDistanceMetres ?? 0
+        }
+    }
+
+    private func pickupLocationForActiveLeg() -> CLLocation? {
+        let pickupPoint = activeJourneyLeg?.boardingPickupPoint ?? recommendedPickupPoint ?? selectedPickupPoint
+        guard let pickupPoint else { return nil }
+        return CLLocation(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)
+    }
+
+    private func coordinate(on coordinates: [CLLocationCoordinate2D], at distance: CLLocationDistance) -> CLLocationCoordinate2D? {
+        let validCoordinates = coordinates.filter(CLLocationCoordinate2DIsValid)
+        guard let first = validCoordinates.first else { return nil }
+        guard distance > 0 else { return first }
+        var accumulated: CLLocationDistance = 0
+        for index in 1..<validCoordinates.count {
+            let start = validCoordinates[index - 1]
+            let end = validCoordinates[index]
+            let segmentLength = CLLocation(latitude: start.latitude, longitude: start.longitude)
+                .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+            guard segmentLength > 0 else { continue }
+            if accumulated + segmentLength >= distance {
+                let fraction = min(max((distance - accumulated) / segmentLength, 0), 1)
+                return CLLocationCoordinate2D(
+                    latitude: start.latitude + ((end.latitude - start.latitude) * fraction),
+                    longitude: start.longitude + ((end.longitude - start.longitude) * fraction)
+                )
+            }
+            accumulated += segmentLength
+        }
+        return validCoordinates.last
+    }
+
+    private func resolvedWalkingRouteOrigin(actualPassengerLocation: CLLocation) -> CLLocationCoordinate2D {
+        if let manualOrigin = activePassengerJourney?.walkingOriginCoordinate,
+           isValidManualWalkingOrigin(manualOrigin, actualPassengerLocation: actualPassengerLocation) {
+            return manualOrigin
+        }
+        return actualPassengerLocation.coordinate
+    }
+
+    private func updateActiveJourneyWalkingOrigin(_ coordinate: CLLocationCoordinate2D?) {
+        guard var journey = activePassengerJourney else { return }
+        journey.walkingOriginLatitude = coordinate?.latitude
+        journey.walkingOriginLongitude = coordinate?.longitude
+        journey.updatedAt = Date()
+        activePassengerJourney = journey
+        passengerJourneyStore.save(journey)
+    }
+
+    private func clearWalkingOriginState() {
+        walkingRouteOriginCoordinate = nil
+        walkingStartDraftCoordinate = nil
+        isAdjustingWalkingStart = false
+        walkingStartAdjustmentErrorMessage = nil
+        lastWalkingRouteRequestOrigin = nil
+        lastWalkingRouteRequestPickupID = nil
+        lastWalkingRouteRequestLocation = nil
+        lastWalkingRouteRequestDate = nil
+    }
+
+    private func isValidManualWalkingOrigin(_ coordinate: CLLocationCoordinate2D, actualPassengerLocation: CLLocation) -> Bool {
+        guard isValidFiniteCoordinate(coordinate) else { return false }
+        let selectedLocation = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return selectedLocation.distance(from: actualPassengerLocation) <= maximumManualWalkingOriginDistanceMetres
+    }
+
+    private func isValidFiniteCoordinate(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        CLLocationCoordinate2DIsValid(coordinate)
+            && coordinate.latitude.isFinite
+            && coordinate.longitude.isFinite
+    }
+
+    private func coordinatesMatch(_ lhs: CLLocationCoordinate2D?, _ rhs: CLLocationCoordinate2D) -> Bool {
+        guard let lhs else { return false }
+        return abs(lhs.latitude - rhs.latitude) < 0.000001 && abs(lhs.longitude - rhs.longitude) < 0.000001
+    }
+
     private func recalculateNearestPickupPoint(force: Bool) {
         guard let passengerLocation = latestPassengerLocation else {
             nearestPickupPoint = nil
@@ -670,73 +1081,73 @@ final class MapViewModel: ObservableObject {
             lastNearestCalculationRouteID = selectedRouteID
             return
         }
-        
+
         if !force,
            let lastNearestCalculationLocation,
            lastNearestCalculationRouteID == selectedRouteID,
            passengerLocation.distance(from: lastNearestCalculationLocation) < 10 {
             return
         }
-        
+
         lastNearestCalculationLocation = passengerLocation
         lastNearestCalculationRouteID = selectedRouteID
-        
+
         let matchingPickupPoints = visiblePickupPoints.filter { pickupPoint in
             guard pickupPoint.isActive,
                   CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)) else {
                 return false
             }
-            
+
             if !selectedRouteIDSet.isEmpty {
                 return !selectedRouteIDSet.isDisjoint(with: Set(pickupPoint.routeIDs))
             }
-            
+
             return true
         }
-        
+
         var nearestPoint: PickupPoint?
         var nearestDistance: CLLocationDistance?
-        
+
         for pickupPoint in matchingPickupPoints {
             let pickupLocation = CLLocation(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)
             let distance = passengerLocation.distance(from: pickupLocation)
-            
+
             if nearestDistance == nil || distance < (nearestDistance ?? .greatestFiniteMagnitude) {
                 nearestPoint = pickupPoint
                 nearestDistance = distance
             }
         }
-        
+
         nearestPickupPoint = nearestPoint
         nearestPickupPointDistanceMetres = nearestDistance
     }
-    
+
     private func updateVisiblePickupPoints() {
         visiblePickupPoints = pickupPoints.filter { pickupPoint in
             guard pickupPoint.isActive else {
                 return false
             }
-            
+
             if !selectedRouteIDSet.isEmpty {
                 return !selectedRouteIDSet.isDisjoint(with: Set(pickupPoint.routeIDs))
             }
-            
+
             return true
         }
     }
-    
+
     private func recalculateETA() {
         let result = VehicleETAService.soonestApproachingVehicle(
             from: latestLiveVehicles,
             to: etaDestinationPickupPoint,
             selectedRouteID: selectedRouteID
         )
-        
+
         approachingVehicle = result?.vehicle
         estimatedArrivalSeconds = result?.estimatedArrivalSeconds
         estimatedArrivalResult = result
     }
-    
+
     private var recommendationVehicleSignature: String {
         latestLiveVehicles
             .map { vehicle in
@@ -744,13 +1155,13 @@ final class MapViewModel: ObservableObject {
             }
             .joined(separator: "|")
     }
-    
+
     private static func loadBundledRoutes() -> [BusRoute] {
         guard let routeURL = Bundle.main.url(forResource: "sxm_bus_routes", withExtension: "geojson") else {
             AppLogger.debug("Route selection failed: sxm_bus_routes.geojson is missing from the app bundle", category: .route)
             return []
         }
-        
+
         do {
             let routeData = try Data(contentsOf: routeURL)
             let jsonObject = try JSONSerialization.jsonObject(with: routeData)
@@ -759,7 +1170,7 @@ final class MapViewModel: ObservableObject {
                 AppLogger.debug("Route selection failed: sxm_bus_routes.geojson is not a valid FeatureCollection", category: .route)
                 return []
             }
-            
+
             var routes: [BusRoute] = []
             for feature in features {
                 if let route = route(from: feature) {
@@ -772,17 +1183,17 @@ final class MapViewModel: ObservableObject {
             return []
         }
     }
-    
+
     private static func route(from feature: [String: Any]) -> BusRoute? {
         guard let properties = feature["properties"] as? [String: Any] else {
             return nil
         }
-        
+
         let routeID = stringValue(for: "route_id", in: properties)
         guard !routeID.isEmpty else {
             return nil
         }
-        
+
         return BusRoute(
             id: routeID,
             routeID: routeID,
@@ -801,13 +1212,13 @@ final class MapViewModel: ObservableObject {
             destinationIDs: stringArrayValue(for: "destination_ids", in: properties)
         )
     }
-    
+
     private static func loadBundledPickupPoints() -> [PickupPoint] {
         guard let pickupURL = Bundle.main.url(forResource: "sxm_pickup_points", withExtension: "geojson") else {
             AppLogger.debug("Nearest pickup point failed: sxm_pickup_points.geojson is missing from the app bundle", category: .pickup)
             return []
         }
-        
+
         do {
             let pickupData = try Data(contentsOf: pickupURL)
             let jsonObject = try JSONSerialization.jsonObject(with: pickupData)
@@ -816,7 +1227,7 @@ final class MapViewModel: ObservableObject {
                 AppLogger.debug("Nearest pickup point failed: sxm_pickup_points.geojson is not a valid FeatureCollection", category: .pickup)
                 return []
             }
-            
+
             var pickupPoints: [PickupPoint] = []
             for feature in features {
                 if let pickupPoint = pickupPoint(from: feature) {
@@ -829,7 +1240,7 @@ final class MapViewModel: ObservableObject {
             return []
         }
     }
-    
+
     private static func pickupPoint(from feature: [String: Any]) -> PickupPoint? {
         guard let properties = feature["properties"] as? [String: Any],
               let geometry = feature["geometry"] as? [String: Any],
@@ -841,15 +1252,15 @@ final class MapViewModel: ObservableObject {
               let latitude = doubleValue(from: coordinates[1]) else {
             return nil
         }
-        
+
         let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         guard CLLocationCoordinate2DIsValid(coordinate) else {
             return nil
         }
-        
+
         let pickupPointID = stringValue(for: "pickup_point_id", in: properties)
         let stableID = pickupPointID.isEmpty ? "\(latitude),\(longitude)" : pickupPointID
-        
+
         return PickupPoint(
             id: stableID,
             pickupPointID: pickupPointID,
@@ -865,98 +1276,98 @@ final class MapViewModel: ObservableObject {
             longitude: longitude
         )
     }
-    
+
     private static func stringValue(for key: String, in properties: [String: Any]) -> String {
         guard let value = properties[key] else {
             return ""
         }
-        
+
         if let string = value as? String {
             return string
         }
-        
+
         if let string = value as? NSString {
             return string as String
         }
-        
+
         if let number = value as? NSNumber {
             return number.stringValue
         }
-        
+
         return ""
     }
-    
+
     private static func optionalStringValue(for key: String, in properties: [String: Any]) -> String? {
         let value = stringValue(for: key, in: properties)
         return value.isEmpty ? nil : value
     }
-    
+
     private static func stringArrayValue(for key: String, in properties: [String: Any]) -> [String] {
         guard let value = properties[key] else {
             return []
         }
-        
+
         if let strings = value as? [String] {
             return strings
         }
-        
+
         if let strings = value as? [NSString] {
             return strings.map { $0 as String }
         }
-        
+
         if let array = value as? NSArray {
             return array.compactMap { item in
                 if let string = item as? String {
                     return string
                 }
-                
+
                 if let string = item as? NSString {
                     return string as String
                 }
-                
+
                 if let number = item as? NSNumber {
                     return number.stringValue
                 }
-                
+
                 return nil
             }
         }
-        
+
         if let string = value as? String {
             return [string]
         }
-        
+
         if let string = value as? NSString {
             return [string as String]
         }
-        
+
         return []
     }
-    
+
     private static func boolValue(for key: String, in properties: [String: Any]) -> Bool {
         guard let value = properties[key] else {
             return false
         }
-        
+
         if let bool = value as? Bool {
             return bool
         }
-        
+
         if let number = value as? NSNumber {
             return number.boolValue
         }
-        
+
         if let string = value as? String {
             return boolValue(from: string)
         }
-        
+
         if let string = value as? NSString {
             return boolValue(from: string as String)
         }
-        
+
         return false
     }
-    
+
     private static func boolValue(from string: String) -> Bool {
         switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "true", "yes", "1":
@@ -965,24 +1376,24 @@ final class MapViewModel: ObservableObject {
             return false
         }
     }
-    
+
     private static func doubleValue(from value: Any) -> Double? {
         if let double = value as? Double {
             return double
         }
-        
+
         if let number = value as? NSNumber {
             return number.doubleValue
         }
-        
+
         if let string = value as? String {
             return Double(string)
         }
-        
+
         if let string = value as? NSString {
             return Double(string as String)
         }
-        
+
         return nil
     }
 }
@@ -996,12 +1407,12 @@ struct PassengerPreferences: Codable, Equatable {
 struct PassengerPreferencesStore {
     private let key: String
     private let defaults: UserDefaults
-    
+
     init(key: String = "SXMLiveBus.PassengerPreferences.v1", defaults: UserDefaults = .standard) {
         self.key = key
         self.defaults = defaults
     }
-    
+
     func load() -> PassengerPreferences {
         guard let data = defaults.data(forKey: key),
               let preferences = try? JSONDecoder().decode(PassengerPreferences.self, from: data) else {
@@ -1009,7 +1420,7 @@ struct PassengerPreferencesStore {
         }
         return preferences
     }
-    
+
     func save(_ preferences: PassengerPreferences) {
         guard let data = try? JSONEncoder().encode(preferences) else {
             return
@@ -1027,9 +1438,9 @@ enum PassengerJourneyState: String, Codable, CaseIterable, Identifiable {
     case approachingDestination = "approaching_destination"
     case completed
     case cancelled
-    
+
     var id: String { rawValue }
-    
+
     var displayName: String {
         switch self {
         case .headingToPickup: return "Heading to pickup"
@@ -1042,7 +1453,7 @@ enum PassengerJourneyState: String, Codable, CaseIterable, Identifiable {
         case .cancelled: return "Cancelled"
         }
     }
-    
+
     var primaryActionTitle: String {
         switch self {
         case .headingToPickup: return "I'm at the pickup area"
@@ -1055,7 +1466,7 @@ enum PassengerJourneyState: String, Codable, CaseIterable, Identifiable {
         case .cancelled: return "Journey cancelled"
         }
     }
-    
+
     var isTerminal: Bool {
         self == .completed || self == .cancelled
     }
@@ -1069,6 +1480,8 @@ struct PassengerJourney: Identifiable, Codable, Equatable {
     let selectedRouteDirections: [String]
     let recommendedPickupID: String?
     let transferPickupID: String?
+    var walkingOriginLatitude: Double?
+    var walkingOriginLongitude: Double?
     let destinationLatitude: Double?
     let destinationLongitude: Double?
     var selectedVehicleID: String?
@@ -1079,31 +1492,40 @@ struct PassengerJourney: Identifiable, Codable, Equatable {
     let totalLegCount: Int
     var lastKnownETASeconds: TimeInterval?
     var restoredFromPersistence: Bool
+
+    var walkingOriginCoordinate: CLLocationCoordinate2D? {
+        guard let walkingOriginLatitude,
+              let walkingOriginLongitude else {
+            return nil
+        }
+        let coordinate = CLLocationCoordinate2D(latitude: walkingOriginLatitude, longitude: walkingOriginLongitude)
+        return CLLocationCoordinate2DIsValid(coordinate) && coordinate.latitude.isFinite && coordinate.longitude.isFinite ? coordinate : nil
+    }
 }
 
 struct PassengerJourneyStore {
     private let key: String
     private let defaults: UserDefaults
-    
+
     init(key: String = "SXMLiveBus.ActivePassengerJourney.v1", defaults: UserDefaults = .standard) {
         self.key = key
         self.defaults = defaults
     }
-    
+
     func load() -> PassengerJourney? {
         guard let data = defaults.data(forKey: key) else {
             return nil
         }
         return try? JSONDecoder().decode(PassengerJourney.self, from: data)
     }
-    
+
     func save(_ journey: PassengerJourney) {
         guard let data = try? JSONEncoder().encode(journey) else {
             return
         }
         defaults.set(data, forKey: key)
     }
-    
+
     func clear() {
         defaults.removeObject(forKey: key)
     }

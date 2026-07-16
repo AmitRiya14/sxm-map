@@ -14,6 +14,10 @@ struct SXMMapView: UIViewRepresentable {
     let recommendedPickupPoint: PickupPoint?
     let transferPoint: PickupPoint?
     let walkingRoute: WalkingRoute?
+    let walkingRouteProgress: WalkingRouteProgress?
+    let walkingRouteOriginCoordinate: CLLocationCoordinate2D?
+    let walkingStartDraftCoordinate: CLLocationCoordinate2D?
+    let isAdjustingWalkingStart: Bool
     let centerOnUserRequestID: UUID?
     let fitTripRequestID: UUID?
     let passengerLocation: CLLocation?
@@ -21,57 +25,64 @@ struct SXMMapView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
-    
+
     func makeUIView(context: Context) -> MLNMapView {
         // CARTO Positron is a quiet light basemap that keeps colored overlays readable.
         let styleURL = URL(string: MapConfiguration.styleURLString)
-        
+
         let mapView = MLNMapView(frame: .zero, styleURL: styleURL)
         mapView.minimumZoomLevel = MapConfiguration.minimumZoomLevel
         mapView.maximumZoomLevel = MapConfiguration.maximumZoomLevel
-        
+
         // CRITICAL FIX: Forces the map to fill the screen, preventing the SwiftUI blank screen bug
         mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        
+
         mapView.delegate = context.coordinator
         context.coordinator.addPickupTapGestureRecognizerIfNeeded(to: mapView)
-        
+
         // Center the camera viewport directly over Sint Maarten
         mapView.setCenter(CLLocationCoordinate2D(latitude: MapConfiguration.initialLatitude,
                                                  longitude: MapConfiguration.initialLongitude),
                           zoomLevel: MapConfiguration.initialZoomLevel,
                           animated: false)
-        
+
         return mapView
     }
-    
+
     func updateUIView(_ uiView: MLNMapView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.enableUserLocationIfPermitted(on: uiView)
         context.coordinator.handleCenterOnUserRequestIfNeeded(on: uiView)
-        
+
         guard let style = uiView.style else {
             return
         }
-        
+
         context.coordinator.applyNetworkDataIfNeeded(on: style)
         context.coordinator.applyRouteHighlightIfNeeded(on: style)
         context.coordinator.applyPickupFilterIfNeeded(on: style)
         context.coordinator.applyRecommendedPickupIfNeeded(on: style)
         context.coordinator.applyWalkingRouteIfNeeded(on: style)
+        context.coordinator.applyWalkingStartIfNeeded(on: style)
+        context.coordinator.applyUserLocationLabelIfNeeded(on: style)
         context.coordinator.applyVehicleLayerIfNeeded(on: style)
         context.coordinator.handleFitTripRequestIfNeeded(on: uiView)
     }
 }
-    
+
     // 2. The Coordinator waits for the map to finish loading
     class Coordinator: NSObject, MLNMapViewDelegate {
         var parent: SXMMapView
-        
+
         private let sourceID = MapConfiguration.pmtilesSourceIdentifier
         private let roadLayerID = MapConfiguration.pmtilesRoadLayerIdentifier
         private let pickupPointLayerID = "sxm-pickup-points"
         private let liveVehicleLayerID = "sxm-live-vehicles"
+        private let walkingStartSourceID = "sxm-walking-start-source"
+        private let walkingStartCircleLayerID = "sxm-walking-start-circle"
+        private let walkingStartLabelLayerID = "sxm-walking-start-label"
+        private let userLocationLabelSourceID = "sxm-user-location-label-source"
+        private let userLocationLabelLayerID = "sxm-user-location-label"
         private weak var pickupTapGestureRecognizer: UITapGestureRecognizer?
         private var hasConfiguredUserLocation = false
         private var lastHandledCenterOnUserRequestID: UUID?
@@ -79,22 +90,24 @@ struct SXMMapView: UIViewRepresentable {
         private var lastPickupFilterKey: String?
         private var lastRecommendedPickupKey: String?
         private var lastWalkingRouteKey: String?
+        private var lastWalkingStartKey: String?
+        private var lastUserLocationLabelKey: String?
         private var lastVehicleLayerKey: String?
         private var lastHandledFitTripRequestID: UUID?
         private var lastNetworkDataVersion: String?
-        
+
         init(_ parent: SXMMapView) {
             self.parent = parent
         }
-        
+
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             AppLogger.debug("Map style loaded", category: .map)
             resetAppliedMapState()
-            
+
             guard let customSource = addPMTilesSourceIfNeeded(to: style) else {
                 return
             }
-            
+
             addRoadLayerIfNeeded(to: style, source: customSource)
             BusRouteLayerManager.addDemonstrationRouteIfNeeded(to: style)
             PickupPointLayerManager.addPickupPointsIfNeeded(to: style)
@@ -103,19 +116,21 @@ struct SXMMapView: UIViewRepresentable {
             applyPickupFilterIfNeeded(on: style)
             applyRecommendedPickupIfNeeded(on: style)
             applyWalkingRouteIfNeeded(on: style)
+            applyWalkingStartIfNeeded(on: style)
+            applyUserLocationLabelIfNeeded(on: style)
             applyVehicleLayerIfNeeded(on: style)
         }
-        
+
         func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
             AppLogger.debug("Map failed to load: \(error.localizedDescription)", category: .map)
         }
-        
+
         func applyRouteHighlightIfNeeded(on style: MLNStyle) {
             let key = routeStateKey
             guard key != lastRouteHighlightKey else {
                 return
             }
-            
+
             BusRouteLayerManager.updateRouteHighlight(
                 on: style,
                 selectedRouteIDs: parent.selectedRouteIDs,
@@ -132,23 +147,23 @@ struct SXMMapView: UIViewRepresentable {
             lastRouteHighlightKey = nil
             lastPickupFilterKey = nil
         }
-        
+
         func applyPickupFilterIfNeeded(on style: MLNStyle) {
             let key = routeStateKey
             guard key != lastPickupFilterKey else {
                 return
             }
-            
+
             PickupPointLayerManager.updatePickupPointFilter(on: style, selectedRouteIDs: parent.selectedRouteIDs)
             lastPickupFilterKey = key
         }
-        
+
         func applyVehicleLayerIfNeeded(on style: MLNStyle) {
             let key = vehicleLayerStateKey
             guard key != lastVehicleLayerKey else {
                 return
             }
-            
+
             LiveVehicleLayerManager.addOrUpdateVehicles(
                 parent.liveVehicleService.vehicles,
                 on: style,
@@ -157,7 +172,7 @@ struct SXMMapView: UIViewRepresentable {
             )
             lastVehicleLayerKey = key
         }
-        
+
         func applyRecommendedPickupIfNeeded(on style: MLNStyle) {
             let key = [
                 parent.recommendedPickupPoint?.id ?? "",
@@ -166,38 +181,67 @@ struct SXMMapView: UIViewRepresentable {
             guard key != lastRecommendedPickupKey else {
                 return
             }
-            
+
             PickupPointLayerManager.updateRecommendedPickupPoint(parent.recommendedPickupPoint, on: style)
             PickupPointLayerManager.updateTransferPickupPoint(parent.transferPoint, on: style)
             lastRecommendedPickupKey = key
         }
-        
+
         func applyWalkingRouteIfNeeded(on style: MLNStyle) {
             let key = walkingRouteStateKey
             guard key != lastWalkingRouteKey else {
                 return
             }
-            
-            WalkingRouteLayerManager.addOrUpdateWalkingRoute(parent.walkingRoute, on: style)
+
+            WalkingRouteLayerManager.addOrUpdateWalkingRoute(parent.walkingRoute, progress: parent.walkingRouteProgress, on: style)
             lastWalkingRouteKey = key
         }
-        
+
+        func applyWalkingStartIfNeeded(on style: MLNStyle) {
+            let key = walkingStartStateKey
+            guard key != lastWalkingStartKey else {
+                return
+            }
+            guard let source = walkingStartSourceIfNeeded(for: style) else {
+                return
+            }
+            addWalkingStartCircleLayerIfNeeded(to: style, source: source)
+            addWalkingStartLabelLayerIfNeeded(to: style, source: source)
+            source.shape = walkingStartShape
+            lastWalkingStartKey = key
+        }
+
+        func applyUserLocationLabelIfNeeded(on style: MLNStyle) {
+            let key = userLocationLabelStateKey
+            guard key != lastUserLocationLabelKey else {
+                return
+            }
+            guard let source = userLocationLabelSourceIfNeeded(for: style) else {
+                return
+            }
+            addUserLocationLabelLayerIfNeeded(to: style, source: source)
+            source.shape = userLocationLabelShape
+            lastUserLocationLabelKey = key
+        }
+
         private func resetAppliedMapState() {
             lastRouteHighlightKey = nil
             lastPickupFilterKey = nil
             lastRecommendedPickupKey = nil
             lastWalkingRouteKey = nil
+            lastWalkingStartKey = nil
+            lastUserLocationLabelKey = nil
             lastVehicleLayerKey = nil
             lastNetworkDataVersion = nil
         }
-        
+
         private var routeStateKey: String {
             [
                 parent.selectedRouteID ?? "",
                 parent.selectedRouteIDs.joined(separator: ",")
             ].joined(separator: "#")
         }
-        
+
         private var vehicleLayerStateKey: String {
             let vehiclesKey = parent.liveVehicleService.vehicles
                 .map { vehicle in
@@ -213,14 +257,14 @@ struct SXMMapView: UIViewRepresentable {
                     ].joined(separator: "|")
                 }
                 .joined(separator: ";")
-            
+
             return [
                 routeStateKey,
                 parent.selectedVehicleID ?? "",
                 vehiclesKey
             ].joined(separator: "#")
         }
-        
+
         private var walkingRouteStateKey: String {
             guard let walkingRoute = parent.walkingRoute else {
                 return "none"
@@ -229,35 +273,97 @@ struct SXMMapView: UIViewRepresentable {
                 walkingRoute.source.rawValue,
                 walkingRoute.availability.rawValue,
                 String(format: "%.1f", walkingRoute.distanceMetres),
+                String(format: "%.1f", parent.walkingRouteProgress?.progressDistanceMetres ?? -1),
                 walkingRoute.coordinates.map { coordinate in
                     String(format: "%.6f,%.6f", coordinate.latitude, coordinate.longitude)
                 }.joined(separator: "|")
             ].joined(separator: "#")
         }
-        
+
+        private var walkingStartStateKey: String {
+            guard let coordinate = visibleWalkingStartCoordinate else {
+                return "none"
+            }
+            return [
+                parent.isAdjustingWalkingStart ? "adjusting" : "confirmed",
+                String(format: "%.6f", coordinate.latitude),
+                String(format: "%.6f", coordinate.longitude)
+            ].joined(separator: "#")
+        }
+
+        private var userLocationLabelStateKey: String {
+            guard parent.isAdjustingWalkingStart,
+                  let coordinate = parent.passengerLocation?.coordinate,
+                  CLLocationCoordinate2DIsValid(coordinate) else {
+                return "none"
+            }
+            return [
+                String(format: "%.6f", coordinate.latitude),
+                String(format: "%.6f", coordinate.longitude)
+            ].joined(separator: "#")
+        }
+
+        private var visibleWalkingStartCoordinate: CLLocationCoordinate2D? {
+            if parent.isAdjustingWalkingStart {
+                return parent.walkingStartDraftCoordinate ?? parent.passengerLocation?.coordinate
+            }
+            return parent.walkingRouteOriginCoordinate
+        }
+
+        private var walkingStartShape: MLNShape {
+            guard let coordinate = visibleWalkingStartCoordinate,
+                  CLLocationCoordinate2DIsValid(coordinate) else {
+                return MLNShapeCollectionFeature(shapes: [])
+            }
+            let feature = MLNPointFeature()
+            feature.coordinate = coordinate
+            feature.attributes = ["label": "Walking start"]
+            return feature
+        }
+
+        private var userLocationLabelShape: MLNShape {
+            guard parent.isAdjustingWalkingStart,
+                  let coordinate = parent.passengerLocation?.coordinate,
+                  CLLocationCoordinate2DIsValid(coordinate) else {
+                return MLNShapeCollectionFeature(shapes: [])
+            }
+            let feature = MLNPointFeature()
+            feature.coordinate = coordinate
+            feature.attributes = ["label": "Your location"]
+            return feature
+        }
+
         func handleFitTripRequestIfNeeded(on mapView: MLNMapView) {
             guard let requestID = parent.fitTripRequestID,
                   requestID != lastHandledFitTripRequestID else {
                 return
             }
-            
+
             lastHandledFitTripRequestID = requestID
-            
+
             guard let pickupPoint = parent.recommendedPickupPoint else {
                 return
             }
-            
+
             let pickupCoordinate = CLLocationCoordinate2D(latitude: pickupPoint.latitude, longitude: pickupPoint.longitude)
             guard CLLocationCoordinate2DIsValid(pickupCoordinate) else {
                 return
             }
-            
+
             guard let passengerLocation = parent.passengerLocation,
                   CLLocationCoordinate2DIsValid(passengerLocation.coordinate) else {
                 mapView.setCenter(pickupCoordinate, zoomLevel: 14.5, animated: true)
                 return
             }
-            
+
+            let routeCoordinates = parent.walkingRoute?.coordinates.filter(CLLocationCoordinate2DIsValid) ?? []
+            let startCoordinate = visibleWalkingStartCoordinate
+            let fitCoordinates = [passengerLocation.coordinate, pickupCoordinate, startCoordinate].compactMap { $0 } + routeCoordinates
+            if fitCoordinates.count >= 2 {
+                fitMap(mapView, to: fitCoordinates)
+                return
+            }
+
             let midpoint = CLLocationCoordinate2D(
                 latitude: (passengerLocation.coordinate.latitude + pickupCoordinate.latitude) / 2,
                 longitude: (passengerLocation.coordinate.longitude + pickupCoordinate.longitude) / 2
@@ -265,7 +371,29 @@ struct SXMMapView: UIViewRepresentable {
             let distance = passengerLocation.distance(from: CLLocation(latitude: pickupCoordinate.latitude, longitude: pickupCoordinate.longitude))
             mapView.setCenter(midpoint, zoomLevel: zoomLevel(for: distance), animated: true)
         }
-        
+
+        private func fitMap(_ mapView: MLNMapView, to coordinates: [CLLocationCoordinate2D]) {
+            let validCoordinates = coordinates.filter(CLLocationCoordinate2DIsValid)
+            guard let first = validCoordinates.first else {
+                return
+            }
+            var southwest = first
+            var northeast = first
+            for coordinate in validCoordinates.dropFirst() {
+                southwest.latitude = min(southwest.latitude, coordinate.latitude)
+                southwest.longitude = min(southwest.longitude, coordinate.longitude)
+                northeast.latitude = max(northeast.latitude, coordinate.latitude)
+                northeast.longitude = max(northeast.longitude, coordinate.longitude)
+            }
+            let bounds = MLNCoordinateBounds(sw: southwest, ne: northeast)
+            mapView.setVisibleCoordinateBounds(
+                bounds,
+                edgePadding: UIEdgeInsets(top: 110, left: 36, bottom: 180, right: 36),
+                animated: true,
+                completionHandler: nil
+            )
+        }
+
         private func zoomLevel(for distance: CLLocationDistance) -> Double {
             switch distance {
             case 0..<400:
@@ -278,13 +406,13 @@ struct SXMMapView: UIViewRepresentable {
                 return 12.5
             }
         }
-        
+
         func enableUserLocationIfPermitted(on mapView: MLNMapView) {
             let authorizationStatus = parent.passengerLocationManager.authorizationStatus
             guard authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways else {
                 return
             }
-            
+
             if !hasConfiguredUserLocation || !mapView.showsUserLocation {
                 mapView.showsUserLocation = true
                 hasConfiguredUserLocation = true
@@ -293,65 +421,131 @@ struct SXMMapView: UIViewRepresentable {
 }
 
 
-        
+
         func handleCenterOnUserRequestIfNeeded(on mapView: MLNMapView) {
             guard let requestID = parent.centerOnUserRequestID,
                   requestID != lastHandledCenterOnUserRequestID else {
                 return
             }
-            
+
             lastHandledCenterOnUserRequestID = requestID
-            
+
             guard let location = parent.passengerLocation,
                   CLLocationCoordinate2DIsValid(location.coordinate) else {
                 return
             }
-            
+
             mapView.setCenter(location.coordinate, zoomLevel: MapConfiguration.userLocationZoomLevel, animated: true)
         }
-        
+
         func addPickupTapGestureRecognizerIfNeeded(to mapView: MLNMapView) {
             if let pickupTapGestureRecognizer,
                mapView.gestureRecognizers?.contains(pickupTapGestureRecognizer) == true {
                 return
             }
-            
+
             let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleMapTap(_:)))
             tapGestureRecognizer.cancelsTouchesInView = false
             mapView.addGestureRecognizer(tapGestureRecognizer)
             pickupTapGestureRecognizer = tapGestureRecognizer
         }
-        
+
         @objc private func handleMapTap(_ gestureRecognizer: UITapGestureRecognizer) {
             guard gestureRecognizer.state == .ended,
                   let mapView = gestureRecognizer.view as? MLNMapView else {
                 return
             }
-            
+
             let tapPoint = gestureRecognizer.location(in: mapView)
+            if parent.isAdjustingWalkingStart {
+                let coordinate = mapView.convert(tapPoint, toCoordinateFrom: mapView)
+                parent.viewModel.moveWalkingStartDraft(to: coordinate)
+                return
+            }
+
             let vehicleFeatures = mapView.visibleFeatures(at: tapPoint, styleLayerIdentifiers: Set([liveVehicleLayerID]))
             if let feature = vehicleFeatures.first,
                let vehicle = liveVehicle(from: feature) {
                 parent.viewModel.selectedVehicle = vehicle
                 return
             }
-            
+
             let features = mapView.visibleFeatures(at: tapPoint, styleLayerIdentifiers: Set([pickupPointLayerID]))
-            
+
             guard let feature = features.first,
                   let pickupPoint = pickupPoint(from: feature) else {
                 return
             }
-            
+
             parent.viewModel.selectedPickupPoint = pickupPoint
         }
-        
+
+        private func walkingStartSourceIfNeeded(for style: MLNStyle) -> MLNShapeSource? {
+            if let existingSource = style.source(withIdentifier: walkingStartSourceID) as? MLNShapeSource {
+                return existingSource
+            }
+            if style.source(withIdentifier: walkingStartSourceID) != nil {
+                return nil
+            }
+            let source = MLNShapeSource(identifier: walkingStartSourceID, shape: MLNShapeCollectionFeature(shapes: []), options: nil)
+            style.addSource(source)
+            return source
+        }
+
+        private func addWalkingStartCircleLayerIfNeeded(to style: MLNStyle, source: MLNShapeSource) {
+            guard style.layer(withIdentifier: walkingStartCircleLayerID) == nil else { return }
+            let layer = MLNCircleStyleLayer(identifier: walkingStartCircleLayerID, source: source)
+            layer.circleColor = NSExpression(forConstantValue: UIColor.systemOrange)
+            layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+            layer.circleStrokeWidth = NSExpression(forConstantValue: 3)
+            layer.circleRadius = NSExpression(forConstantValue: parent.isAdjustingWalkingStart ? 10 : 8)
+            style.addLayer(layer)
+        }
+
+        private func addWalkingStartLabelLayerIfNeeded(to style: MLNStyle, source: MLNShapeSource) {
+            guard style.layer(withIdentifier: walkingStartLabelLayerID) == nil else { return }
+            let layer = MLNSymbolStyleLayer(identifier: walkingStartLabelLayerID, source: source)
+            layer.text = NSExpression(forKeyPath: "label")
+            layer.textColor = NSExpression(forConstantValue: UIColor.black)
+            layer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            layer.textHaloWidth = NSExpression(forConstantValue: 1.5)
+            layer.textFontSize = NSExpression(forConstantValue: 12)
+            layer.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: 1.4)))
+            layer.textAllowsOverlap = NSExpression(forConstantValue: true)
+            style.addLayer(layer)
+        }
+
+        private func userLocationLabelSourceIfNeeded(for style: MLNStyle) -> MLNShapeSource? {
+            if let existingSource = style.source(withIdentifier: userLocationLabelSourceID) as? MLNShapeSource {
+                return existingSource
+            }
+            if style.source(withIdentifier: userLocationLabelSourceID) != nil {
+                return nil
+            }
+            let source = MLNShapeSource(identifier: userLocationLabelSourceID, shape: MLNShapeCollectionFeature(shapes: []), options: nil)
+            style.addSource(source)
+            return source
+        }
+
+        private func addUserLocationLabelLayerIfNeeded(to style: MLNStyle, source: MLNShapeSource) {
+            guard style.layer(withIdentifier: userLocationLabelLayerID) == nil else { return }
+            let layer = MLNSymbolStyleLayer(identifier: userLocationLabelLayerID, source: source)
+            layer.text = NSExpression(forKeyPath: "label")
+            layer.textColor = NSExpression(forConstantValue: UIColor.systemBlue)
+            layer.textHaloColor = NSExpression(forConstantValue: UIColor.white)
+            layer.textHaloWidth = NSExpression(forConstantValue: 1.5)
+            layer.textFontSize = NSExpression(forConstantValue: 12)
+            layer.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: -1.4)))
+            layer.textAllowsOverlap = NSExpression(forConstantValue: true)
+            style.addLayer(layer)
+        }
+
         private func liveVehicle(from feature: MLNFeature) -> LiveVehicle? {
             guard let pointFeature = feature as? MLNPointFeature else {
                 AppLogger.debug("Tapped vehicle feature does not contain point geometry", category: .vehicle)
                 return nil
             }
-            
+
             let attributes = feature.attributes
             let vehicleID = stringValue(for: "vehicle_id", in: attributes)
             let coordinate = pointFeature.coordinate
@@ -359,7 +553,7 @@ struct SXMMapView: UIViewRepresentable {
                   CLLocationCoordinate2DIsValid(coordinate) else {
                 return nil
             }
-            
+
             let lastSeenTimestamp = doubleValue(for: "last_seen_at", in: attributes)
             return LiveVehicle(
                 id: stringValue(for: "id", in: attributes).isEmpty ? vehicleID : stringValue(for: "id", in: attributes),
@@ -376,20 +570,20 @@ struct SXMMapView: UIViewRepresentable {
                 tripID: stringValue(for: "trip_id", in: attributes).isEmpty ? nil : stringValue(for: "trip_id", in: attributes)
             )
         }
-        
+
         private func optionalDate(from timestamp: Double) -> Date? {
             guard timestamp > 0 else {
                 return nil
             }
             return Date(timeIntervalSince1970: timestamp)
         }
-        
+
         private func pickupPoint(from feature: MLNFeature) -> PickupPoint? {
             guard let pointFeature = feature as? MLNPointFeature else {
                 AppLogger.debug("Tapped pickup feature does not contain point geometry", category: .pickup)
                 return nil
             }
-            
+
             let attributes = feature.attributes
             let pickupPointID = stringValue(for: "pickup_point_id", in: attributes)
             let name = stringValue(for: "name", in: attributes)
@@ -402,7 +596,7 @@ struct SXMMapView: UIViewRepresentable {
             let isActive = boolValue(for: "active", in: attributes)
             let coordinate = pointFeature.coordinate
             let stableID = pickupPointID.isEmpty ? "\(coordinate.latitude),\(coordinate.longitude)" : pickupPointID
-            
+
             return PickupPoint(
                 id: stableID,
                 pickupPointID: pickupPointID,
@@ -418,117 +612,117 @@ struct SXMMapView: UIViewRepresentable {
                 longitude: coordinate.longitude
             )
         }
-        
+
         private func stringValue(for key: String, in attributes: [String: Any]) -> String {
             guard let value = attributes[key] else {
                 return ""
             }
-            
+
             if let string = value as? String {
                 return string
             }
-            
+
             if let string = value as? NSString {
                 return string as String
             }
-            
+
             if let number = value as? NSNumber {
                 return number.stringValue
             }
-            
+
             return ""
         }
-        
+
         private func stringArrayValue(for key: String, in attributes: [String: Any]) -> [String] {
             guard let value = attributes[key] else {
                 return []
             }
-            
+
             if let strings = value as? [String] {
                 return strings
             }
-            
+
             if let nsStrings = value as? [NSString] {
                 return nsStrings.map { $0 as String }
             }
-            
+
             if let array = value as? NSArray {
                 return array.compactMap { item in
                     if let string = item as? String {
                         return string
                     }
-                    
+
                     if let string = item as? NSString {
                         return string as String
                     }
-                    
+
                     if let number = item as? NSNumber {
                         return number.stringValue
                     }
-                    
+
                     return nil
                 }
             }
-            
+
             if let string = value as? String {
                 return [string]
             }
-            
+
             if let string = value as? NSString {
                 return [string as String]
             }
-            
+
             return []
         }
-        
+
         private func doubleValue(for key: String, in attributes: [String: Any]) -> Double {
             guard let value = attributes[key] else {
                 return 0
             }
-            
+
             if let double = value as? Double {
                 return double
             }
-            
+
             if let number = value as? NSNumber {
                 return number.doubleValue
             }
-            
+
             if let string = value as? String {
                 return Double(string) ?? 0
             }
-            
+
             if let string = value as? NSString {
                 return Double(string as String) ?? 0
             }
-            
+
             return 0
         }
-        
+
         private func boolValue(for key: String, in attributes: [String: Any]) -> Bool {
             guard let value = attributes[key] else {
                 return false
             }
-            
+
             if let bool = value as? Bool {
                 return bool
             }
-            
+
             if let number = value as? NSNumber {
                 return number.boolValue
             }
-            
+
             if let string = value as? String {
                 return boolValue(from: string)
             }
-            
+
             if let string = value as? NSString {
                 return boolValue(from: string as String)
             }
-            
+
             return false
         }
-        
+
         private func boolValue(from string: String) -> Bool {
             switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
             case "true", "yes", "1":
@@ -537,38 +731,38 @@ struct SXMMapView: UIViewRepresentable {
                 return false
             }
         }
-        
+
         private func addPMTilesSourceIfNeeded(to style: MLNStyle) -> MLNVectorTileSource? {
             if let existingSource = style.source(withIdentifier: sourceID) as? MLNVectorTileSource {
                 AppLogger.debug("PMTiles source already exists: \(sourceID)", category: .map)
                 return existingSource
             }
-            
+
             guard let pmtilesFormattedURL = URL(string: "pmtiles://\(MapConfiguration.pmtilesURLString)") else {
                 AppLogger.debug("Map failed to load: invalid PMTiles URL", category: .map)
                 return nil
             }
-            
+
             let customSource = MLNVectorTileSource(identifier: sourceID, configurationURL: pmtilesFormattedURL)
             style.addSource(customSource)
             AppLogger.debug("PMTiles source added: \(sourceID)", category: .map)
-            
+
             return customSource
         }
-        
+
         private func addRoadLayerIfNeeded(to style: MLNStyle, source: MLNVectorTileSource) {
             guard style.layer(withIdentifier: roadLayerID) == nil else {
                 AppLogger.debug("Road layer already exists: \(roadLayerID)", category: .map)
                 return
             }
-            
+
             let roadLayer = MLNLineStyleLayer(identifier: roadLayerID, source: source)
             roadLayer.sourceLayerIdentifier = MapConfiguration.roadsSourceLayerIdentifier
-            
+
             // If no roads appear, temporarily remove this predicate. The PMTiles metadata says
             // roads have a string field named "kind", but the actual feature values may differ.
             roadLayer.predicate = NSPredicate(format: "kind IN %@", MapConfiguration.roadFilterValues)
-            
+
             roadLayer.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
             roadLayer.lineOpacity = NSExpression(forConstantValue: 0.85)
             roadLayer.lineWidth = NSExpression(
@@ -577,7 +771,7 @@ struct SXMMapView: UIViewRepresentable {
                 parameters: nil,
                 stops: NSExpression(forConstantValue: MapConfiguration.roadWidthZoomStops)
             )
-            
+
             style.addLayer(roadLayer)
             AppLogger.debug("Road layer added: \(roadLayerID)", category: .map)
         }

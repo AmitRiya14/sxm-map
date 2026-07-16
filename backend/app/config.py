@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     live_vehicle_max_age_seconds: int = Field(default=120, alias="LIVE_VEHICLE_MAX_AGE_SECONDS")
     trip_stale_warning_seconds: int = Field(default=600, alias="TRIP_STALE_WARNING_SECONDS")
     trip_auto_expire_seconds: int = Field(default=1_800, alias="TRIP_AUTO_EXPIRE_SECONDS")
+    walking_directions_provider: str = Field(default="", alias="WALKING_DIRECTIONS_PROVIDER")
+    walking_directions_base_url: str = Field(default="", alias="WALKING_DIRECTIONS_BASE_URL")
+    walking_directions_api_key: str = Field(default="", alias="WALKING_DIRECTIONS_API_KEY", repr=False)
+    walking_directions_timeout_seconds: float = Field(default=10, alias="WALKING_DIRECTIONS_TIMEOUT_SECONDS")
+    walking_directions_cache_seconds: int = Field(default=300, alias="WALKING_DIRECTIONS_CACHE_SECONDS")
+    walking_directions_max_distance_metres: float = Field(default=10_000, alias="WALKING_DIRECTIONS_MAX_DISTANCE_METRES")
 
     @property
     def cors_origins(self) -> list[str]:
@@ -43,6 +49,12 @@ class Settings(BaseSettings):
             raise ValueError("TRIP_STALE_WARNING_SECONDS must be greater than LIVE_VEHICLE_MAX_AGE_SECONDS.")
         if self.trip_auto_expire_seconds <= self.trip_stale_warning_seconds:
             raise ValueError("TRIP_AUTO_EXPIRE_SECONDS must be greater than TRIP_STALE_WARNING_SECONDS.")
+        if self.walking_directions_timeout_seconds <= 0:
+            raise ValueError("WALKING_DIRECTIONS_TIMEOUT_SECONDS must be positive.")
+        if self.walking_directions_cache_seconds < 0:
+            raise ValueError("WALKING_DIRECTIONS_CACHE_SECONDS must not be negative.")
+        if self.walking_directions_max_distance_metres <= 0:
+            raise ValueError("WALKING_DIRECTIONS_MAX_DISTANCE_METRES must be positive.")
 
         if self.environment == "production":
             self._validate_production()

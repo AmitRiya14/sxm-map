@@ -8,7 +8,7 @@ struct ContentView: View {
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var networkStore: TransitNetworkStore
     @ObservedObject private var serviceAlertStore: ServiceAlertStore
-    @StateObject private var viewModel = MapViewModel()
+    @StateObject private var viewModel: MapViewModel
     @StateObject private var passengerLocationManager = PassengerLocationManager()
     @StateObject private var liveVehicleService = LiveVehicleServiceStore(configuration: .current)
     @StateObject private var reportStore = PassengerReportStore()
@@ -23,11 +23,15 @@ struct ContentView: View {
     @State private var selectedServiceAlert: ServiceAlert?
     @State private var isShowingProblemReport = false
     @State private var isConfirmingJourneyCancel = false
-    
-    init(serviceAlertStore: ServiceAlertStore) {
+
+    init(
+        serviceAlertStore: ServiceAlertStore,
+        walkingDirectionsProvider: WalkingDirectionsProviding = FallbackWalkingDirectionsProvider()
+    ) {
         self.serviceAlertStore = serviceAlertStore
+        _viewModel = StateObject(wrappedValue: MapViewModel(walkingDirectionsProvider: walkingDirectionsProvider))
     }
-    
+
     var body: some View {
         ZStack(alignment: .top) {
             SXMMapView(viewModel: viewModel,
@@ -39,38 +43,42 @@ struct ContentView: View {
                        recommendedPickupPoint: viewModel.recommendedPickupPoint,
                        transferPoint: viewModel.transferPoint,
                        walkingRoute: viewModel.walkingRouteToPickup,
+                       walkingRouteProgress: viewModel.walkingRouteProgress,
+                       walkingRouteOriginCoordinate: viewModel.walkingRouteOriginCoordinate,
+                       walkingStartDraftCoordinate: viewModel.walkingStartDraftCoordinate,
+                       isAdjustingWalkingStart: viewModel.isAdjustingWalkingStart,
                        centerOnUserRequestID: viewModel.centerOnUserRequestID,
                        fitTripRequestID: viewModel.fitTripRequestID,
                        passengerLocation: passengerLocationManager.latestReliableLocation)
                 .edgesIgnoringSafeArea(.all)
-            
+
             HStack(spacing: 8) {
                 Text("SXMLiveBus")
                     .font(.headline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .layoutPriority(1)
-                
+
                 mapControlButton(systemName: "magnifyingglass", label: "Search destination", isEnabled: true) {
                     viewModel.presentDestinationSearch()
                 }
-                
+
                 mapControlButton(systemName: "list.bullet", label: "Show routes", isEnabled: true) {
                     isShowingRouteSelection = true
                 }
-                
+
                 mapControlButton(systemName: "xmark.circle", label: "Clear route selection", isEnabled: viewModel.selectedRoute != nil) {
                     viewModel.clearManualRouteSelection()
                 }
-                
+
                 mapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: "Fit active trip", isEnabled: viewModel.hasActiveTrip) {
                     viewModel.requestFitTrip()
                 }
-                
+
                 mapControlButton(systemName: "exclamationmark.bubble", label: "Report a problem", isEnabled: true) {
                     isShowingProblemReport = true
                 }
-                
+
                 mapControlButton(systemName: "person.crop.circle", label: "Passenger settings", isEnabled: true) {
                     isShowingSettings = true
                 }
@@ -82,7 +90,7 @@ struct ContentView: View {
             .shadow(radius: 4)
             .padding(.horizontal, 12)
             .padding(.top, 12)
-            
+
             VStack {
                 HStack {
                     Text(networkStore.isLoading ? "Updating route data" : viewModel.networkSource.displayName)
@@ -96,7 +104,7 @@ struct ContentView: View {
                 }
                 .padding(.top, 78)
                 .padding(.trailing, 16)
-                
+
                 if !liveVehicleService.usesMockVehicleService,
                    let errorMessage = liveVehicleService.errorMessage,
                    !errorMessage.isEmpty {
@@ -106,7 +114,7 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
-                
+
                 if !activeServiceAlerts.isEmpty {
                     Button {
                         isShowingServiceAlerts = true
@@ -118,13 +126,13 @@ struct ContentView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                 }
-                
+
                 Spacer()
             }
-            
+
             VStack {
                 Spacer()
-                
+
                 if let activeJourney = viewModel.activePassengerJourney {
                     PassengerJourneyGuidanceCard(
                         journey: activeJourney,
@@ -133,8 +141,26 @@ struct ContentView: View {
                         pickupPoint: viewModel.activeJourneyLeg?.boardingPickupPoint,
                         selectedVehicle: viewModel.selectedVehicle,
                         suggestedVehicle: viewModel.suggestedJourneyVehicle,
+                        walkingRoute: viewModel.walkingRouteToPickup,
+                        walkingRouteProgress: viewModel.walkingRouteProgress,
+                        isRecalculatingWalkingRoute: viewModel.isRecalculatingWalkingRoute,
+                        walkingRerouteWarningMessage: viewModel.walkingRerouteWarningMessage,
+                        isAdjustingWalkingStart: viewModel.isAdjustingWalkingStart,
+                        walkingStartAdjustmentErrorMessage: viewModel.walkingStartAdjustmentErrorMessage,
                         etaSeconds: viewModel.estimatedArrivalSeconds,
                         lastVehicleUpdateTime: viewModel.lastLiveVehicleUpdateTime,
+                        onAdjustWalkingStart: {
+                            viewModel.beginWalkingStartAdjustment()
+                        },
+                        onConfirmWalkingStart: {
+                            viewModel.confirmWalkingStartAdjustment()
+                        },
+                        onResetWalkingStart: {
+                            viewModel.resetWalkingStartToCurrentLocation()
+                        },
+                        onCancelWalkingStartAdjustment: {
+                            viewModel.cancelWalkingStartAdjustment()
+                        },
                         onPrimaryAction: {
                             viewModel.performPassengerJourneyPrimaryAction()
                         },
@@ -190,13 +216,13 @@ struct ContentView: View {
                     .padding(.bottom, 92)
                 }
             }
-            
+
             VStack {
                 Spacer()
-                
+
                 HStack {
                     Spacer()
-                    
+
                     Button {
                         handleCenterOnMeTapped()
                     } label: {
@@ -365,7 +391,7 @@ struct ContentView: View {
             logVehicleStatusIfNeeded(status)
         }
     }
-    
+
     private func mapControlButton(systemName: String, label: String, isEnabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
@@ -376,47 +402,47 @@ struct ContentView: View {
         .disabled(!isEnabled)
         .accessibilityLabel(label)
     }
-    
+
     private var vehicleStatusText: String {
         if liveVehicleService.usesMockVehicleService {
             if liveVehicleService.isRunning,
                !liveVehicleService.vehicles.isEmpty {
                 return "Mock Live"
             }
-            
+
             if liveVehicleService.isLoading {
                 return "Updating…"
             }
-            
+
             return "Paused"
         }
-        
+
         if liveVehicleService.isLoading,
            liveVehicleService.lastSuccessfulUpdate == nil {
             return "Updating…"
         }
-        
+
         guard let lastSuccessfulUpdate = liveVehicleService.lastSuccessfulUpdate else {
             return liveVehicleService.isLoading ? "Updating…" : "Offline"
         }
-        
+
         let age = statusRefreshDate.timeIntervalSince(lastSuccessfulUpdate)
         if age > 120 {
             return "Offline"
         }
-        
+
         if age > 30 {
             return "Delayed"
         }
-        
+
         if liveVehicleService.isLoading,
            !liveVehicleService.usesMockVehicleService {
             return "Updating…"
         }
-        
+
         return liveVehicleService.usesMockVehicleService ? "Mock Live" : "Live"
     }
-    
+
     private var activeServiceAlerts: [ServiceAlert] {
         serviceAlertStore.activeAlerts(affecting: viewModel.selectedRouteIDs)
             .sorted { lhs, rhs in
@@ -426,7 +452,7 @@ struct ContentView: View {
                 return lhs.startDate > rhs.startDate
             }
     }
-    
+
     private var passengerReportContext: PassengerReportContext {
         let pickupID = viewModel.selectedPickupPoint?.id ?? viewModel.recommendedPickupPoint?.id
         let vehicleID = viewModel.selectedVehicle?.vehicleID
@@ -442,20 +468,20 @@ struct ContentView: View {
             source: source
         )
     }
-    
+
     private func logVehicleStatusIfNeeded(_ status: String) {
         guard status != lastLoggedVehicleStatus else {
             return
         }
-        
+
         lastLoggedVehicleStatus = status
         let logStatus = status == "Updating…" ? "Updating" : status
         AppLogger.debug("Vehicle status badge: \(logStatus)", category: .vehicle)
     }
-    
+
     private func handleScenePhaseChange(_ newPhase: ScenePhase) {
         logScenePhaseIfNeeded(newPhase)
-        
+
         switch newPhase {
         case .active:
             liveVehicleService.startUpdates(for: viewModel.selectedRouteIDs)
@@ -468,16 +494,16 @@ struct ContentView: View {
             break
         }
     }
-    
+
     private func logScenePhaseIfNeeded(_ scenePhase: ScenePhase) {
         guard lastLoggedScenePhase != scenePhase else {
             return
         }
-        
+
         lastLoggedScenePhase = scenePhase
         AppLogger.debug("Scene phase changed: \(scenePhaseLogName(for: scenePhase))", category: .vehicle)
     }
-    
+
     private func scenePhaseLogName(for scenePhase: ScenePhase) -> String {
         switch scenePhase {
         case .active:
@@ -490,7 +516,7 @@ struct ContentView: View {
             return "unknown"
         }
     }
-    
+
     private var locationAlertBinding: Binding<Bool> {
         Binding(
             get: { locationAlertMessage != nil },
@@ -501,10 +527,10 @@ struct ContentView: View {
             }
         )
     }
-    
+
     private func handleCenterOnMeTapped() {
         passengerLocationManager.refreshLocationServicesEnabled()
-        
+
         switch passengerLocationManager.authorizationStatus {
         case .notDetermined:
             passengerLocationManager.requestWhenInUsePermission()
@@ -525,7 +551,7 @@ struct ContentView: View {
 
 private struct VehicleStatusIndicator: View {
     let text: String
-    
+
     var body: some View {
         Text(text)
             .font(.caption.weight(.semibold))
@@ -541,16 +567,16 @@ private struct VehicleStatusIndicator: View {
 private struct VehicleErrorBanner: View {
     let message: String
     let onRetry: () -> Void
-    
+
     var body: some View {
         HStack(spacing: 10) {
             Text(message)
                 .font(.caption)
                 .foregroundColor(.primary)
                 .lineLimit(2)
-            
+
             Spacer(minLength: 8)
-            
+
             Button("Retry", action: onRetry)
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
@@ -564,13 +590,13 @@ private struct VehicleErrorBanner: View {
 
 private struct ServiceAlertBanner: View {
     let alerts: [ServiceAlert]
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let alert = alerts.first {
                 ServiceAlertRow(alert: alert)
             }
-            
+
             if alerts.count > 1 {
                 Text("\(alerts.count) active alerts")
                     .font(.caption2)
@@ -586,7 +612,7 @@ private struct ServiceAlertBanner: View {
 
 private struct ServiceAlertRow: View {
     let alert: ServiceAlert
-    
+
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
@@ -613,12 +639,23 @@ private struct PassengerJourneyGuidanceCard: View {
     let pickupPoint: PickupPoint?
     let selectedVehicle: LiveVehicle?
     let suggestedVehicle: LiveVehicle?
+    let walkingRoute: WalkingRoute?
+    let walkingRouteProgress: WalkingRouteProgress?
+    let isRecalculatingWalkingRoute: Bool
+    let walkingRerouteWarningMessage: String?
+    let isAdjustingWalkingStart: Bool
+    let walkingStartAdjustmentErrorMessage: String?
     let etaSeconds: TimeInterval?
     let lastVehicleUpdateTime: Date?
+    let onAdjustWalkingStart: () -> Void
+    let onConfirmWalkingStart: () -> Void
+    let onResetWalkingStart: () -> Void
+    let onCancelWalkingStartAdjustment: () -> Void
     let onPrimaryAction: () -> Void
     let onSelectSuggestedVehicle: () -> Void
     let onCancel: () -> Void
-    
+    @State private var isShowingWalkingSteps = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -636,7 +673,7 @@ private struct PassengerJourneyGuidanceCard: View {
                         .foregroundColor(.secondary)
                 }
             }
-            
+
             Text(activeRouteTitle)
                 .font(.footnote.weight(.semibold))
             Text("Pickup: \(pickupName)")
@@ -650,6 +687,21 @@ private struct PassengerJourneyGuidanceCard: View {
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if journey.state == .headingToPickup, let walkingRoute {
+                walkingRouteSummary(walkingRoute)
+                if isRecalculatingWalkingRoute {
+                    Label("Recalculating walking route...", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+                }
+                if let walkingRerouteWarningMessage {
+                    Text(walkingRerouteWarningMessage)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                walkingStartControls
+            }
             Text(vehicleText)
                 .font(.caption)
                 .foregroundColor(.secondary)
@@ -659,7 +711,7 @@ private struct PassengerJourneyGuidanceCard: View {
             Text(JourneyPresentationFormatter.lastUpdated(lastVehicleUpdateTime))
                 .font(.caption2)
                 .foregroundColor(.secondary)
-            
+
             HStack {
                 Button(journey.state.primaryActionTitle, action: onPrimaryAction)
                     .buttonStyle(.borderedProminent)
@@ -680,7 +732,7 @@ private struct PassengerJourneyGuidanceCard: View {
         .shadow(radius: 4)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
-    
+
     private var vehicleText: String {
         if let selectedVehicle {
             return "\(selectedVehicle.publicVehicleCode): \(selectedVehicle.operationalStatus.passengerDescription)"
@@ -690,7 +742,7 @@ private struct PassengerJourneyGuidanceCard: View {
         }
         return "No eligible bus selected"
     }
-    
+
     private var pickupGuidanceText: String {
         guard let pickupPoint else {
             return "Confirm the correct travel direction and wait in a safe, legal boarding area."
@@ -706,13 +758,147 @@ private struct PassengerJourneyGuidanceCard: View {
         }
         return pickupPoint.sideOfRoad.guidanceText
     }
-    
+
     private var etaText: String {
         guard let etaSeconds else {
             return "Not available"
         }
         let minutes = max(1, Int((etaSeconds / 60).rounded()))
         return "\(minutes) min"
+    }
+
+    @ViewBuilder
+    private func walkingRouteSummary(_ route: WalkingRoute) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label(walkingRouteHeader(route), systemImage: "figure.walk")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(route.availability == .available ? "Route available" : "Approximate")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            Text(walkingRouteProgress?.currentStep?.instruction ?? route.steps.first?.instruction ?? route.message ?? walkingRouteSafetyText(route))
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let walkingRouteProgress {
+                Text(progressText(walkingRouteProgress, route: route))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.secondary)
+            }
+            Text(walkingRouteSafetyText(route))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !route.steps.isEmpty {
+                DisclosureGroup(isExpanded: $isShowingWalkingSteps) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(route.steps.sorted { $0.order < $1.order }) { step in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(step.order). \(step.instruction)")
+                                    .font(.caption)
+                                    .foregroundColor(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack(spacing: 6) {
+                                    if let distance = step.distanceMetres {
+                                        Text(VehicleETAService.formattedDistance(distance))
+                                    }
+                                    if let name = step.streetOrLandmarkName, !name.isEmpty, name != "-" {
+                                        Text(name)
+                                    }
+                                }
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                } label: {
+                    Text("Walking steps")
+                        .font(.caption.weight(.semibold))
+                }
+            }
+        }
+        .padding(8)
+        .background(Color.blue.opacity(0.08))
+        .cornerRadius(8)
+    }
+
+    private func walkingRouteHeader(_ route: WalkingRoute) -> String {
+        let remainingDistance = walkingRouteProgress?.remainingDistanceMetres ?? route.distanceMetres
+        let remainingDuration = estimatedRemainingDuration(route: route, remainingDistance: remainingDistance)
+        let minutes = max(1, Int((remainingDuration / 60).rounded()))
+        return "Walk \(minutes) min · \(VehicleETAService.formattedDistance(remainingDistance))"
+    }
+
+    private func walkingRouteSafetyText(_ route: WalkingRoute) -> String {
+        if route.availability == .available && route.source == .realProvider {
+            return "Suggested walking route. Conditions may differ. Follow local signs and use caution."
+        }
+        return "Approximate direction only. A verified walking route is unavailable."
+    }
+
+    private func progressText(_ progress: WalkingRouteProgress, route: WalkingRoute) -> String {
+        if progress.isNearPickup {
+            return "You are near the pickup area. Check the boarding landmark and side of road."
+        }
+        if let step = progress.currentStep,
+           let distance = progress.distanceToCurrentStepMetres {
+            return "Next: \(step.instruction) · \(VehicleETAService.formattedDistance(distance))"
+        }
+        return "Remaining: \(VehicleETAService.formattedDistance(progress.remainingDistanceMetres))"
+    }
+
+    private func estimatedRemainingDuration(route: WalkingRoute, remainingDistance: CLLocationDistance) -> TimeInterval {
+        guard route.distanceMetres > 0 else { return route.estimatedDurationSeconds }
+        return max(0, route.estimatedDurationSeconds * (remainingDistance / route.distanceMetres))
+    }
+
+    @ViewBuilder
+    private var walkingStartControls: some View {
+        if isAdjustingWalkingStart {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Walking start", systemImage: "mappin.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.orange)
+                Text("Move the pin to the road or entrance where you will begin walking.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Your location remains the blue dot. Walking start is the orange pin.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Choose an entrance or road you can safely access. The app may not know about gates, fences, private property, or temporary conditions.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let walkingStartAdjustmentErrorMessage {
+                    Text(walkingStartAdjustmentErrorMessage)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button("Use this starting point", action: onConfirmWalkingStart)
+                        .buttonStyle(.borderedProminent)
+                    Button("Reset to my location", action: onResetWalkingStart)
+                        .buttonStyle(.bordered)
+                    Button("Cancel", action: onCancelWalkingStartAdjustment)
+                        .buttonStyle(.bordered)
+                }
+                .controlSize(.small)
+            }
+            .padding(8)
+            .background(Color.orange.opacity(0.10))
+            .cornerRadius(8)
+        } else {
+            Button("Wrong starting road? Adjust starting point", action: onAdjustWalkingStart)
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
     }
 }
 
@@ -724,7 +910,7 @@ private struct PassengerReportForm: View {
     @State private var description = ""
     @State private var contactEmail = ""
     @State private var contactConsent = false
-    
+
     var body: some View {
         NavigationView {
             Form {
@@ -743,7 +929,7 @@ private struct PassengerReportForm: View {
                         }
                     }
                 }
-                
+
                 Section("Problem") {
                     Picker("Category", selection: $category) {
                         ForEach(PassengerReportCategory.allCases) { category in
@@ -756,7 +942,7 @@ private struct PassengerReportForm: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
-                
+
                 Section("Optional Contact") {
                     TextField("Email", text: $contactEmail)
                         .keyboardType(.emailAddress)
@@ -765,14 +951,14 @@ private struct PassengerReportForm: View {
                     Toggle("I agree Admin may use this email to follow up", isOn: $contactConsent)
                         .disabled(contactEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                
+
                 if let confirmation = store.confirmationMessage {
                     Section {
                         Label(confirmation, systemImage: "checkmark.circle")
                             .foregroundColor(.secondary)
                     }
                 }
-                
+
                 if let error = store.errorMessage {
                     Section {
                         Label(error, systemImage: "wifi.exclamationmark")
@@ -820,9 +1006,9 @@ enum PassengerReportCategory: String, Codable, CaseIterable, Identifiable {
     case serviceAlertIssue = "service_alert_issue"
     case appProblem = "app_problem"
     case other
-    
+
     var id: String { rawValue }
-    
+
     var displayName: String {
         switch self {
         case .wrongRoute: return "Wrong route"
@@ -870,7 +1056,7 @@ private struct PassengerReportRequestDTO: Encodable {
     let appVersion: String?
     let appEnvironment: String
     let clientTimestamp: Date
-    
+
     enum CodingKeys: String, CodingKey {
         case category
         case description
@@ -899,22 +1085,22 @@ final class PassengerReportStore: ObservableObject {
     @Published private(set) var isSubmitting = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var confirmationMessage: String?
-    
+
     private let apiClient: APIClient
     private let defaults: UserDefaults
     private let draftKey = "SXMLiveBus.FailedPassengerReportDraft.v1"
     private var baseURL: URL?
-    
+
     init(apiClient: APIClient = APIClient(), defaults: UserDefaults = .standard) {
         self.apiClient = apiClient
         self.defaults = defaults
         failedDraft = Self.loadDraft(from: defaults, key: draftKey)
     }
-    
+
     func configure(baseURL: URL) {
         self.baseURL = baseURL
     }
-    
+
     func submit(_ draft: PassengerReportDraft) async -> Bool {
         guard !isSubmitting else {
             return false
@@ -924,12 +1110,12 @@ final class PassengerReportStore: ObservableObject {
             saveDraft(draft)
             return false
         }
-        
+
         isSubmitting = true
         errorMessage = nil
         confirmationMessage = nil
         defer { isSubmitting = false }
-        
+
         do {
             let response: PassengerReportResponseDTO = try await apiClient.post(requestDTO(from: draft), to: endpoint(baseURL))
             confirmationMessage = "Report received: \(response.id)"
@@ -943,12 +1129,12 @@ final class PassengerReportStore: ObservableObject {
             return false
         }
     }
-    
+
     func discardDraft() {
         failedDraft = nil
         defaults.removeObject(forKey: draftKey)
     }
-    
+
     private func saveDraft(_ draft: PassengerReportDraft) {
         failedDraft = draft
         guard let data = try? JSONEncoder().encode(draft) else {
@@ -956,7 +1142,7 @@ final class PassengerReportStore: ObservableObject {
         }
         defaults.set(data, forKey: draftKey)
     }
-    
+
     private func requestDTO(from draft: PassengerReportDraft) -> PassengerReportRequestDTO {
         PassengerReportRequestDTO(
             category: draft.category,
@@ -974,14 +1160,14 @@ final class PassengerReportStore: ObservableObject {
             clientTimestamp: draft.clientTimestamp
         )
     }
-    
+
     private func endpoint(_ baseURL: URL) -> URL {
         baseURL
             .appendingPathComponent("api")
             .appendingPathComponent("v1")
             .appendingPathComponent("passenger-reports")
     }
-    
+
     private static func loadDraft(from defaults: UserDefaults, key: String) -> PassengerReportDraft? {
         guard let data = defaults.data(forKey: key) else {
             return nil
