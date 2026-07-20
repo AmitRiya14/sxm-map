@@ -9,11 +9,14 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models.passenger_report import PassengerReport, PassengerReportCategory, PassengerReportStatus
 from app.models.user import User, UserRole
+from app.models.audit_log import AuditLog
 from app.schemas.passenger_report import (
     AdminPassengerReportDTO,
     AdminPassengerReportUpdateDTO,
     AdminPassengerReportsResponseDTO,
     PassengerReportCreateDTO,
+    PassengerReportHistoryDTO,
+    PassengerReportHistoryResponseDTO,
     PassengerReportSubmissionResponseDTO,
 )
 from app.services.auth_service import AuthService
@@ -29,12 +32,13 @@ class PassengerReportService:
         self.db = db
         self.settings = settings
 
-    def submit(self, request: PassengerReportCreateDTO, client_key: str) -> PassengerReportSubmissionResponseDTO:
+    def submit(self, request: PassengerReportCreateDTO, client_key: str, user_id: str | None = None) -> PassengerReportSubmissionResponseDTO:
         self._rate_limit(client_key)
         if request.contact_email and not request.contact_consent:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Contact consent is required when email is provided.")
 
         report = PassengerReport(
+            user_id=user_id,
             category=request.category,
             description=request.description,
             contact_email=request.contact_email,
@@ -52,6 +56,26 @@ class PassengerReportService:
         self.db.commit()
         self.db.refresh(report)
         return PassengerReportSubmissionResponseDTO(id=report.id, status="received")
+
+    def history(self, user_id: str) -> PassengerReportHistoryResponseDTO:
+        records = self.db.scalars(
+            select(PassengerReport)
+            .where(PassengerReport.user_id == user_id)
+            .order_by(PassengerReport.created_at.desc())
+            .limit(100)
+        ).all()
+        return PassengerReportHistoryResponseDTO(reports=[
+            PassengerReportHistoryDTO(
+                id=report.id,
+                category=report.category.value,
+                description=report.description,
+                status=report.status.value,
+                created_at=report.created_at,
+                reviewed_at=report.reviewed_at,
+                resolved_at=report.resolved_at,
+                resolution_note=report.admin_note if report.status in {PassengerReportStatus.resolved, PassengerReportStatus.dismissed} else None,
+            ) for report in records
+        ])
 
     def _rate_limit(self, client_key: str) -> None:
         now = datetime.now(timezone.utc)
@@ -103,6 +127,7 @@ class AdminPassengerReportService:
                 report.resolved_at = now
         if request.admin_note is not None:
             report.admin_note = request.admin_note
+        self.db.add(AuditLog(actor_user_id=self.user.id, actor_name=self.user.display_name, action="passenger_report.update", target_type="passenger_report", target_id=report.id, details=report.status.value))
         self.db.commit()
         self.db.refresh(report)
         return self._dto(report)
@@ -146,6 +171,6 @@ class AdminPassengerReportService:
         user = self.db.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
-        if user.role != UserRole.admin:
+        if user.role not in {UserRole.admin, UserRole.operations}:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
         return user

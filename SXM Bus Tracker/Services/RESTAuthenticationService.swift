@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 final class RESTAuthenticationService: AuthenticationProviding {
     private let baseURL: URL
@@ -42,7 +43,7 @@ final class RESTAuthenticationService: AuthenticationProviding {
     }
     
     func signIn(credentials: SignInCredentials) async throws -> AuthenticationSession {
-        let request = LoginRequestDTO(email: credentials.email, password: credentials.password)
+        let request = LoginRequestDTO(email: credentials.email, password: credentials.password, deviceName: UIDevice.current.name)
         let response: LoginResponseDTO = try await apiClient.post(request, to: endpoint("login"))
         let result = try mapper.authenticationResult(from: response)
         let session = AuthenticationSession(result: result)
@@ -65,6 +66,8 @@ final class RESTAuthenticationService: AuthenticationProviding {
         var request = URLRequest(url: endpoint("logout"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(LogoutRequestDTO(refreshToken: session?.refreshToken))
         let _: EmptyResponse? = try? await apiClient.send(request)
     }
     

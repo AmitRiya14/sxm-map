@@ -28,6 +28,14 @@ struct AppConfiguration {
     let isVerboseLoggingEnabled: Bool
     let areDebugDiagnosticsVisible: Bool
     let driverTrackingConfiguration: DriverTrackingConfiguration = .pilot
+
+    init(environment: AppEnvironment = .localDevelopment, apiBaseURL: URL, useMockVehicleService: Bool, liveVehiclePollingInterval: TimeInterval, staleVehicleThreshold: TimeInterval, defaultETASpeedMetresPerSecond: Double, longRunningTripReminderInterval: TimeInterval = 8 * 60 * 60, isDemoRoleSelectionEnabled: Bool, authenticationMode: AuthenticationMode, isVerboseLoggingEnabled: Bool = false, areDebugDiagnosticsVisible: Bool = false) {
+        self.environment = environment; self.apiBaseURL = apiBaseURL; self.useMockVehicleService = useMockVehicleService
+        self.liveVehiclePollingInterval = liveVehiclePollingInterval; self.staleVehicleThreshold = staleVehicleThreshold
+        self.defaultETASpeedMetresPerSecond = defaultETASpeedMetresPerSecond; self.longRunningTripReminderInterval = longRunningTripReminderInterval
+        self.isDemoRoleSelectionEnabled = isDemoRoleSelectionEnabled; self.authenticationMode = authenticationMode
+        self.isVerboseLoggingEnabled = isVerboseLoggingEnabled; self.areDebugDiagnosticsVisible = areDebugDiagnosticsVisible
+    }
     
     var shouldUseMockVehicleService: Bool {
         switch environment {

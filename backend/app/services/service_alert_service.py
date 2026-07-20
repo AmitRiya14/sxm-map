@@ -9,6 +9,7 @@ from app.config import Settings
 from app.models.service_alert import ServiceAlert
 from app.models.transit_network import Route, RouteGroup
 from app.models.user import User, UserRole
+from app.models.audit_log import AuditLog
 from app.schemas.service_alert import ServiceAlertDTO, ServiceAlertPatchDTO, ServiceAlertsResponseDTO, ServiceAlertWriteDTO
 from app.services.auth_service import AuthService
 from app.services.token_service import TokenService
@@ -40,7 +41,7 @@ class ServiceAlertService:
         return ServiceAlertsResponseDTO(alerts=[self._dto(alert) for alert in alerts])
 
     def create(self, request: ServiceAlertWriteDTO) -> ServiceAlertDTO:
-        self._require_admin()
+        actor = self._require_admin()
         self._validate_routes(request.affected_route_ids)
         self._validate_route_groups(request.affected_route_group_ids)
         starts_at = request.starts_at or datetime.now(timezone.utc)
@@ -55,12 +56,12 @@ class ServiceAlertService:
             is_active=request.is_active,
         )
         self.db.add(alert)
-        self.db.commit()
+        self.db.flush(); self.db.add(AuditLog(actor_user_id=actor.id, actor_name=actor.display_name, action="service_alert.create", target_type="service_alert", target_id=alert.id, details=alert.title)); self.db.commit()
         self.db.refresh(alert)
         return self._dto(alert)
 
     def update(self, alert_id: str, request: ServiceAlertPatchDTO) -> ServiceAlertDTO:
-        self._require_admin()
+        actor = self._require_admin()
         alert = self._alert(alert_id)
         if request.title is not None:
             alert.title = request.title
@@ -82,23 +83,23 @@ class ServiceAlertService:
             alert.is_active = request.is_active
         if alert.ends_at is not None and self._utc(alert.ends_at) < self._utc(alert.starts_at):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="ends_at cannot be before starts_at.")
-        self.db.commit()
+        self.db.add(AuditLog(actor_user_id=actor.id, actor_name=actor.display_name, action="service_alert.update", target_type="service_alert", target_id=alert.id, details=alert.title)); self.db.commit()
         self.db.refresh(alert)
         return self._dto(alert)
 
     def activate(self, alert_id: str) -> ServiceAlertDTO:
-        self._require_admin()
+        actor = self._require_admin()
         alert = self._alert(alert_id)
         alert.is_active = True
-        self.db.commit()
+        self.db.add(AuditLog(actor_user_id=actor.id, actor_name=actor.display_name, action="service_alert.activate", target_type="service_alert", target_id=alert.id)); self.db.commit()
         self.db.refresh(alert)
         return self._dto(alert)
 
     def deactivate(self, alert_id: str) -> ServiceAlertDTO:
-        self._require_admin()
+        actor = self._require_admin()
         alert = self._alert(alert_id)
         alert.is_active = False
-        self.db.commit()
+        self.db.add(AuditLog(actor_user_id=actor.id, actor_name=actor.display_name, action="service_alert.deactivate", target_type="service_alert", target_id=alert.id)); self.db.commit()
         self.db.refresh(alert)
         return self._dto(alert)
 
@@ -140,7 +141,7 @@ class ServiceAlertService:
         user = self.db.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
-        if user.role != UserRole.admin:
+        if user.role not in {UserRole.admin, UserRole.operations}:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
         return user
 

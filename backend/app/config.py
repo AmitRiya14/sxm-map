@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     walking_directions_timeout_seconds: float = Field(default=10, alias="WALKING_DIRECTIONS_TIMEOUT_SECONDS")
     walking_directions_cache_seconds: int = Field(default=300, alias="WALKING_DIRECTIONS_CACHE_SECONDS")
     walking_directions_max_distance_metres: float = Field(default=10_000, alias="WALKING_DIRECTIONS_MAX_DISTANCE_METRES")
+    password_reset_delivery_provider: str = Field(default="disabled", alias="PASSWORD_RESET_DELIVERY_PROVIDER")
+    password_reset_base_url: str = Field(default="sxmlivebus://reset-password", alias="PASSWORD_RESET_BASE_URL")
+    password_reset_lifetime_minutes: int = Field(default=30, alias="PASSWORD_RESET_LIFETIME_MINUTES")
 
     @property
     def cors_origins(self) -> list[str]:
@@ -55,6 +58,10 @@ class Settings(BaseSettings):
             raise ValueError("WALKING_DIRECTIONS_CACHE_SECONDS must not be negative.")
         if self.walking_directions_max_distance_metres <= 0:
             raise ValueError("WALKING_DIRECTIONS_MAX_DISTANCE_METRES must be positive.")
+        if self.password_reset_lifetime_minutes < 5 or self.password_reset_lifetime_minutes > 120:
+            raise ValueError("PASSWORD_RESET_LIFETIME_MINUTES must be between 5 and 120.")
+        if self.is_production_like and self.password_reset_delivery_provider == "local_capture":
+            raise ValueError("PASSWORD_RESET_DELIVERY_PROVIDER must use a real provider in staging and production.")
 
         if self.environment == "production":
             self._validate_production()

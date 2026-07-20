@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreLocation
 import Combine
+import AVFoundation
 
 // 3. This builds the visual layout your users see
 struct ContentView: View {
@@ -12,6 +13,8 @@ struct ContentView: View {
     @StateObject private var passengerLocationManager = PassengerLocationManager()
     @StateObject private var liveVehicleService = LiveVehicleServiceStore(configuration: .current)
     @StateObject private var reportStore = PassengerReportStore()
+    @StateObject private var walkingVoice = WalkingVoiceGuide()
+    @AppStorage("SXMLiveBus.SpokenWalkingDirections") private var spokenWalkingDirections = true
     @State private var isShowingRouteSelection = false
     @State private var isShowingJourneyDetail = false
     @State private var isShowingSettings = false
@@ -22,11 +25,12 @@ struct ContentView: View {
     @State private var isShowingServiceAlerts = false
     @State private var selectedServiceAlert: ServiceAlert?
     @State private var isShowingProblemReport = false
+    @State private var isShowingReportHistory = false
     @State private var isConfirmingJourneyCancel = false
 
     init(
         serviceAlertStore: ServiceAlertStore,
-        walkingDirectionsProvider: WalkingDirectionsProviding = FallbackWalkingDirectionsProvider()
+        walkingDirectionsProvider: WalkingDirectionsProviding = MapKitWalkingDirectionsProvider()
     ) {
         self.serviceAlertStore = serviceAlertStore
         _viewModel = StateObject(wrappedValue: MapViewModel(walkingDirectionsProvider: walkingDirectionsProvider))
@@ -40,10 +44,13 @@ struct ContentView: View {
                        selectedRouteID: viewModel.selectedRouteID,
                        selectedRouteIDs: viewModel.selectedRouteIDs,
                        selectedVehicleID: viewModel.selectedVehicle?.id,
+                       followsSelectedVehicle: viewModel.isFollowingSelectedVehicle,
                        recommendedPickupPoint: viewModel.recommendedPickupPoint,
                        transferPoint: viewModel.transferPoint,
-                       walkingRoute: viewModel.walkingRouteToPickup,
-                       walkingRouteProgress: viewModel.walkingRouteProgress,
+                       walkingRoute: viewModel.displayedWalkingRoute,
+                       destinationWalkingRoute: viewModel.walkingRouteFromBusToDestination,
+                       destinationCoordinate: viewModel.selectedDestination?.coordinate,
+                       walkingRouteProgress: viewModel.displayedWalkingProgress,
                        walkingRouteOriginCoordinate: viewModel.walkingRouteOriginCoordinate,
                        walkingStartDraftCoordinate: viewModel.walkingStartDraftCoordinate,
                        isAdjustingWalkingStart: viewModel.isAdjustingWalkingStart,
@@ -53,35 +60,27 @@ struct ContentView: View {
                 .edgesIgnoringSafeArea(.all)
 
             HStack(spacing: 8) {
-                Text("SXMLiveBus")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .layoutPriority(1)
+                Button { viewModel.presentDestinationSearch() } label: {
+                    HStack { Image(systemName: "magnifyingglass"); Text("Where do you want to go?").lineLimit(1); Spacer() }
+                        .foregroundStyle(.primary).padding(.horizontal, 12).frame(minHeight: 44).background(.secondary.opacity(0.10), in: Capsule())
+                }.accessibilityLabel("Where do you want to go?").accessibilityHint("Search businesses, addresses, landmarks, and destinations")
 
-                mapControlButton(systemName: "magnifyingglass", label: "Search destination", isEnabled: true) {
-                    viewModel.presentDestinationSearch()
+                Menu {
+                    Button { isShowingRouteSelection = true } label: { Label("Routes", systemImage: "list.bullet") }
+                    Button { viewModel.requestFitTrip() } label: { Label("Fit Active Trip", systemImage: "arrow.up.left.and.arrow.down.right") }.disabled(!viewModel.hasActiveTrip)
+                    Button { viewModel.clearManualRouteSelection() } label: { Label("Clear Route", systemImage: "xmark.circle") }.disabled(viewModel.selectedRoute == nil)
+                    Divider()
+                    Button { isShowingProblemReport = true } label: { Label("New Report", systemImage: "square.and.pencil") }
+                    Button { isShowingReportHistory = true } label: { Label("My Reports", systemImage: "clock.arrow.circlepath") }
+                    if let location = passengerLocationManager.latestReliableLocation {
+                        ShareLink(item: shareLocationText(location.coordinate)) { Label("Share My Location", systemImage: "square.and.arrow.up") }
+                    }
+                    Divider()
+                    Button { isShowingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
                 }
-
-                mapControlButton(systemName: "list.bullet", label: "Show routes", isEnabled: true) {
-                    isShowingRouteSelection = true
-                }
-
-                mapControlButton(systemName: "xmark.circle", label: "Clear route selection", isEnabled: viewModel.selectedRoute != nil) {
-                    viewModel.clearManualRouteSelection()
-                }
-
-                mapControlButton(systemName: "arrow.up.left.and.arrow.down.right", label: "Fit active trip", isEnabled: viewModel.hasActiveTrip) {
-                    viewModel.requestFitTrip()
-                }
-
-                mapControlButton(systemName: "exclamationmark.bubble", label: "Report a problem", isEnabled: true) {
-                    isShowingProblemReport = true
-                }
-
-                mapControlButton(systemName: "person.crop.circle", label: "Passenger settings", isEnabled: true) {
-                    isShowingSettings = true
-                }
+                .accessibilityLabel("More passenger options")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -90,6 +89,7 @@ struct ContentView: View {
             .shadow(radius: 4)
             .padding(.horizontal, 12)
             .padding(.top, 12)
+            .accessibilityElement(children: .contain)
 
             VStack {
                 HStack {
@@ -130,10 +130,25 @@ struct ContentView: View {
                 Spacer()
             }
 
+            if viewModel.isChoosingDestinationOnMap {
+                VStack {
+                    Spacer()
+                    Image(systemName: "mappin.circle.fill").font(.system(size: 48)).foregroundStyle(.purple).shadow(radius: 3).accessibilityHidden(true)
+                    Spacer()
+                    HStack {
+                        Button("Cancel", role: .cancel) { viewModel.isChoosingDestinationOnMap = false }
+                        Button("Use This Location") { viewModel.confirmDroppedDestination() }.buttonStyle(.borderedProminent)
+                    }.padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 90)
+                }.accessibilityElement(children: .contain)
+            }
+
             VStack {
                 Spacer()
 
-                if let activeJourney = viewModel.activePassengerJourney {
+                if let destination = viewModel.activeWalkingOnlyDestination, let route = viewModel.walkingOnlyRoute {
+                    WalkingOnlyTripCard(destination: destination, route: route, progress: viewModel.walkingOnlyProgress, onCancel: viewModel.cancelWalkingOnlyTrip)
+                        .padding(.horizontal, 16).padding(.bottom, 92)
+                } else if let activeJourney = viewModel.activePassengerJourney {
                     PassengerJourneyGuidanceCard(
                         journey: activeJourney,
                         activeRouteTitle: viewModel.activeJourneyLeg.map { JourneyPresentationFormatter.routeTitle($0.route) } ?? "Route not available",
@@ -244,7 +259,9 @@ struct ContentView: View {
             VehicleDetailsView(
                 vehicle: vehicle,
                 destinationPickupPoint: viewModel.etaDestinationPickupPoint,
-                selectedRouteID: viewModel.selectedRouteID
+                selectedRouteID: viewModel.selectedRouteID,
+                isFollowing: viewModel.isFollowingSelectedVehicle,
+                onFollowChanged: viewModel.setFollowSelectedVehicle
             )
         }
         .sheet(item: $viewModel.selectedPickupPoint) { pickupPoint in
@@ -254,7 +271,10 @@ struct ContentView: View {
             RouteSelectionSheet(viewModel: viewModel)
         }
         .sheet(isPresented: $viewModel.isDestinationSearchPresented) {
-            DestinationSearchView(viewModel: viewModel)
+            DestinationSearchView(viewModel: viewModel, passengerLocation: passengerLocationManager.latestReliableLocation)
+        }
+        .sheet(item: $viewModel.selectedPlaceSearchResult) { place in
+            PlaceDetailsSheet(place: place, onPlanTrip: { viewModel.planTrip(to: place) })
         }
         .sheet(isPresented: $viewModel.isRouteRecommendationsPresented) {
             RouteRecommendationView(viewModel: viewModel)
@@ -274,6 +294,9 @@ struct ContentView: View {
                     isShowingProblemReport = false
                 }
             )
+        }
+        .sheet(isPresented: $isShowingReportHistory) {
+            PassengerReportHistoryView(store: reportStore)
         }
         .sheet(isPresented: $isShowingServiceAlerts) {
             NavigationView {
@@ -313,6 +336,14 @@ struct ContentView: View {
             if selectedRecommendation == nil {
                 isShowingJourneyDetail = false
             }
+        }
+        .onChange(of: viewModel.displayedWalkingProgress?.currentStep?.instruction) { _, instruction in
+            if spokenWalkingDirections, let instruction { walkingVoice.speakIfNew(instruction) }
+        }
+        .onChange(of: spokenWalkingDirections) { _, enabled in if !enabled { walkingVoice.stop() } }
+        .onChange(of: activeServiceAlerts.map(\.id)) { oldIDs, newIDs in
+            guard let newest = activeServiceAlerts.first(where: { !oldIDs.contains($0.id) }) else { return }
+            AppNotificationManager.shared.post(.serviceAlerts, title: newest.title, body: newest.message, identifier: "service-alert-\(newest.id)")
         }
         .alert("Location", isPresented: locationAlertBinding) {
             Button("OK", role: .cancel) {
@@ -363,6 +394,7 @@ struct ContentView: View {
             await networkStore.loadIfNeeded()
             if let result = networkStore.result { viewModel.applyNetworkResult(result) }
             reportStore.configure(baseURL: AppConfiguration.current.apiBaseURL)
+            reportStore.configureAuthenticatedClient(session.makeAuthenticatedAPIClient())
             await serviceAlertStore.refreshPassengerAlerts(routeIDs: viewModel.selectedRouteIDs)
         }
         .onReceive(networkStore.$result.compactMap { $0 }) { result in
@@ -396,11 +428,16 @@ struct ContentView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.subheadline.weight(.semibold))
-                .frame(width: 34, height: 34)
+                .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.borderedProminent)
         .disabled(!isEnabled)
         .accessibilityLabel(label)
+        .accessibilityHint(isEnabled ? "Double tap to activate" : "Unavailable until a selection is made")
+    }
+
+    private func shareLocationText(_ coordinate: CLLocationCoordinate2D) -> String {
+        "My location: https://maps.apple.com/?ll=\(coordinate.latitude),\(coordinate.longitude)"
     }
 
     private var vehicleStatusText: String {
@@ -547,6 +584,70 @@ struct ContentView: View {
             locationAlertMessage = "Location permission is unavailable."
         }
     }
+}
+
+@MainActor
+private struct WalkingOnlyTripCard: View {
+    let destination: Destination
+    let route: WalkingRoute
+    let progress: WalkingRouteProgress?
+    let onCancel: () -> Void
+
+    private var remainingDistance: CLLocationDistance {
+        progress?.remainingDistanceMetres ?? route.distanceMetres
+    }
+
+    private var remainingMinutes: Int {
+        let fraction = route.distanceMetres > 0 ? remainingDistance / route.distanceMetres : 0
+        return max(1, Int((route.estimatedDurationSeconds * fraction / 60).rounded()))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Label("Walk to \(destination.name)", systemImage: "figure.walk")
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer()
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+
+            HStack(spacing: 14) {
+                Text(VehicleETAService.formattedDistance(remainingDistance))
+                Text("About \(remainingMinutes) min")
+            }
+            .font(.subheadline.weight(.semibold))
+
+            if let instruction = progress?.currentStep?.instruction, !instruction.isEmpty {
+                Text(instruction)
+                    .font(.subheadline)
+            } else {
+                Text(route.source == .realProvider ? "Follow the highlighted walking route." : "Walking route is approximate. Check local access and crossings.")
+                    .font(.subheadline)
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .shadow(radius: 4)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private final class WalkingVoiceGuide: ObservableObject {
+    private let synthesizer = AVSpeechSynthesizer()
+    private var lastInstruction: String?
+    func speakIfNew(_ instruction: String) {
+        guard instruction != lastInstruction, !instruction.isEmpty else { return }
+        lastInstruction = instruction
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .word) }
+        let utterance = AVSpeechUtterance(string: instruction)
+        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        synthesizer.speak(utterance)
+    }
+    func stop() { synthesizer.stopSpeaking(at: .immediate) }
 }
 
 private struct VehicleStatusIndicator: View {
@@ -1085,11 +1186,14 @@ final class PassengerReportStore: ObservableObject {
     @Published private(set) var isSubmitting = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var confirmationMessage: String?
+    @Published private(set) var reports: [PassengerReportHistoryItem] = []
+    @Published private(set) var isLoadingHistory = false
 
     private let apiClient: APIClient
     private let defaults: UserDefaults
     private let draftKey = "SXMLiveBus.FailedPassengerReportDraft.v1"
     private var baseURL: URL?
+    private var authenticatedClient: AuthenticatedAPIClient?
 
     init(apiClient: APIClient = APIClient(), defaults: UserDefaults = .standard) {
         self.apiClient = apiClient
@@ -1100,6 +1204,8 @@ final class PassengerReportStore: ObservableObject {
     func configure(baseURL: URL) {
         self.baseURL = baseURL
     }
+
+    func configureAuthenticatedClient(_ client: AuthenticatedAPIClient) { authenticatedClient = client }
 
     func submit(_ draft: PassengerReportDraft) async -> Bool {
         guard !isSubmitting else {
@@ -1117,7 +1223,15 @@ final class PassengerReportStore: ObservableObject {
         defer { isSubmitting = false }
 
         do {
-            let response: PassengerReportResponseDTO = try await apiClient.post(requestDTO(from: draft), to: endpoint(baseURL))
+            let response: PassengerReportResponseDTO
+            if let authenticatedClient {
+                var request = URLRequest(url: endpoint(baseURL)); request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+                request.httpBody = try encoder.encode(requestDTO(from: draft))
+                response = try await authenticatedClient.send(request)
+            } else {
+                response = try await apiClient.post(requestDTO(from: draft), to: endpoint(baseURL))
+            }
             confirmationMessage = "Report received: \(response.id)"
             if failedDraft == draft {
                 discardDraft()
@@ -1128,6 +1242,22 @@ final class PassengerReportStore: ObservableObject {
             saveDraft(draft)
             return false
         }
+    }
+
+    func loadHistory() async {
+        guard let baseURL, let authenticatedClient else { errorMessage = "Sign in to view report history."; return }
+        isLoadingHistory = true; errorMessage = nil; defer { isLoadingHistory = false }
+        do {
+            var request = URLRequest(url: endpoint(baseURL).appendingPathComponent("mine"))
+            let response: PassengerReportHistoryResponse = try await authenticatedClient.send(request)
+            reports = response.reports
+            for report in reports where report.status == "resolved" || report.status == "dismissed" {
+                let key = "SXMLiveBus.ReportNotification.\(report.id)"
+                guard defaults.string(forKey: key) != report.status else { continue }
+                defaults.set(report.status, forKey: key)
+                AppNotificationManager.shared.post(.reportUpdates, title: "Report \(report.status.capitalized)", body: report.resolutionNote ?? "Your passenger report has been updated.", identifier: "report-\(report.id)-\(report.status)")
+            }
+        } catch { errorMessage = "Could not load your reports. Pull to retry." }
     }
 
     func discardDraft() {
@@ -1173,5 +1303,36 @@ final class PassengerReportStore: ObservableObject {
             return nil
         }
         return try? JSONDecoder().decode(PassengerReportDraft.self, from: data)
+    }
+}
+
+private struct PassengerReportHistoryResponse: Decodable { let reports: [PassengerReportHistoryItem] }
+struct PassengerReportHistoryItem: Decodable, Identifiable {
+    let id: String; let category: String; let description: String; let status: String; let createdAt: Date; let reviewedAt: Date?; let resolvedAt: Date?; let resolutionNote: String?
+    enum CodingKeys: String, CodingKey { case id, category, description, status; case createdAt = "created_at"; case reviewedAt = "reviewed_at"; case resolvedAt = "resolved_at"; case resolutionNote = "resolution_note" }
+}
+
+private struct PassengerReportHistoryView: View {
+    @ObservedObject var store: PassengerReportStore
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationView {
+            List {
+                if store.isLoadingHistory { ProgressView("Loading reports…") }
+                if store.reports.isEmpty && !store.isLoadingHistory { ContentUnavailableView("No Reports Yet", systemImage: "checkmark.bubble", description: Text(store.errorMessage ?? "Reports you submit while signed in will appear here.")) }
+                ForEach(store.reports) { report in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { Text(report.category.replacingOccurrences(of: "_", with: " ").capitalized).font(.headline); Spacer(); Text(report.status.capitalized).font(.caption.weight(.bold)).foregroundStyle(report.status == "resolved" ? .green : .secondary) }
+                        Text(report.description).lineLimit(3)
+                        Text(report.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        if let note = report.resolutionNote { Label(note, systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.secondary) }
+                    }.padding(.vertical, 5)
+                }
+            }
+            .navigationTitle("My Reports")
+            .refreshable { await store.loadHistory() }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .task { await store.loadHistory() }
+        }
     }
 }

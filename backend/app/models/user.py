@@ -12,6 +12,7 @@ class UserRole(str, enum.Enum):
     passenger = "passenger"
     driver = "driver"
     admin = "admin"
+    operations = "operations"
 
 
 class AccountStatus(str, enum.Enum):

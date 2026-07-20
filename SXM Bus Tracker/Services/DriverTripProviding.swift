@@ -10,10 +10,17 @@ protocol DriverTripProviding {
     func fetchVehicles() async throws -> [DriverVehicleAssignment]
     func fetchRoutes() async throws -> [BusRoute]
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession?
+    func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary)
     func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO
     func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession
+}
+
+extension DriverTripProviding {
+    func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary) {
+        ([], .empty)
+    }
 }
 
 enum DriverTripServiceError: Error, LocalizedError, Equatable {
@@ -57,6 +64,11 @@ struct RESTDriverTripService: DriverTripProviding {
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession? {
         let response: ActiveDriverTripResponseDTO = try await client.send(request(path: "active-trip"))
         return response.trip?.session(driver: driver)
+    }
+
+    func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary) {
+        let response: DriverTripHistoryResponseDTO = try await client.send(request(path: "trips/history"))
+        return (response.trips.map { $0.session(driver: driver) }, response.summary.summary)
     }
     
     func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
@@ -139,6 +151,7 @@ private extension APIError {
 @MainActor
 final class LocalDemoDriverTripService: DriverTripProviding {
     private var activeTrip: DriverTripSession?
+    private var tripHistory: [DriverTripSession] = []
     private let routes: [BusRoute]
     private let vehicles: [DriverVehicleAssignment]
     
@@ -150,6 +163,13 @@ final class LocalDemoDriverTripService: DriverTripProviding {
     func fetchVehicles() async throws -> [DriverVehicleAssignment] { vehicles }
     func fetchRoutes() async throws -> [BusRoute] { routes }
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession? { activeTrip }
+    func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary) {
+        let completed = tripHistory.filter { $0.endedAt != nil }
+        let seconds = completed.reduce(0) { total, trip in
+            total + Int(max(0, (trip.endedAt ?? trip.startedAt).timeIntervalSince(trip.startedAt)))
+        }
+        return (tripHistory, DriverShiftSummary(tripCount: tripHistory.count, completedTripCount: completed.count, totalServiceSeconds: seconds, lastTripEndedAt: completed.compactMap(\.endedAt).max()))
+    }
     
     func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
         guard activeTrip == nil,
@@ -192,6 +212,7 @@ final class LocalDemoDriverTripService: DriverTripProviding {
         }
         trip.endedAt = Date()
         trip.lastLocationAt = finalLocation?.recordedAt ?? trip.lastLocationAt
+        tripHistory.insert(trip, at: 0)
         activeTrip = nil
         return trip
     }

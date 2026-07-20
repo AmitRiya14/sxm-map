@@ -39,6 +39,18 @@ class ActiveDriverTripResponseDTO(BaseModel):
     trip: DriverTripDTO | None
 
 
+class DriverShiftSummaryDTO(BaseModel):
+    trip_count: int
+    completed_trip_count: int
+    total_service_seconds: int
+    last_trip_ended_at: datetime | None = None
+
+
+class DriverTripHistoryResponseDTO(BaseModel):
+    trips: list[DriverTripDTO]
+    summary: DriverShiftSummaryDTO
+
+
 class StartDriverTripRequestDTO(BaseModel):
     vehicle_id: str = Field(min_length=1)
     route_id: str = Field(min_length=1)

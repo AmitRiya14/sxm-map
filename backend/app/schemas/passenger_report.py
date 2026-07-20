@@ -58,6 +58,21 @@ class PassengerReportSubmissionResponseDTO(BaseModel):
     status: str
 
 
+class PassengerReportHistoryDTO(BaseModel):
+    id: str
+    category: str
+    description: str
+    status: str
+    created_at: datetime
+    reviewed_at: datetime | None = None
+    resolved_at: datetime | None = None
+    resolution_note: str | None = None
+
+
+class PassengerReportHistoryResponseDTO(BaseModel):
+    reports: list[PassengerReportHistoryDTO]
+
+
 class AdminPassengerReportDTO(BaseModel):
     id: str
     category: str

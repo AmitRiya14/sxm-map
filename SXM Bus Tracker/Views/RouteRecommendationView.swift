@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 struct RouteRecommendationView: View {
     @ObservedObject var viewModel: MapViewModel
@@ -7,6 +8,17 @@ struct RouteRecommendationView: View {
     var body: some View {
         NavigationView {
             List {
+                if viewModel.isLoadingWalkingOnlyRoute {
+                    Section("Walking") { ProgressView("Checking walking route…") }
+                } else if let walking = viewModel.walkingOnlyRoute {
+                    Section("Walking") {
+                        HStack { Label("Walk", systemImage: "figure.walk").font(.headline); Spacer(); if walkingIsBest { Text("Recommended").font(.caption.bold()).foregroundStyle(.green) } }
+                        detailText(title: "Distance", value: VehicleETAService.formattedDistance(walking.distanceMetres))
+                        detailText(title: "Time", value: "About \(max(1, Int((walking.estimatedDurationSeconds / 60).rounded()))) min")
+                        Text(walking.source == .realProvider ? "Follows available walking roads and paths." : "Approximate walking direction; verify local access.").font(.caption).foregroundStyle(.secondary)
+                        Button("Walk There") { viewModel.selectWalkingOnlyOption(); dismiss() }.buttonStyle(.borderedProminent)
+                    }
+                }
                 if let message = viewModel.recommendationErrorMessage,
                    viewModel.routeRecommendations.isEmpty {
                     ContentUnavailableView(
@@ -32,6 +44,17 @@ struct RouteRecommendationView: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private var walkingIsBest: Bool {
+        guard let walking = viewModel.walkingOnlyRoute else { return false }
+        guard let bus = viewModel.routeRecommendations.first else { return true }
+        let access = bus.walkingDistanceMetres ?? 0
+        let egress = bus.legs.last?.exitPickupPoint.flatMap { exit -> Double? in
+            guard let destination = bus.destination.coordinate else { return nil }
+            return CLLocation(latitude: exit.latitude, longitude: exit.longitude).distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude))
+        } ?? 0
+        return walking.distanceMetres <= access + egress + 500
     }
     
     private var destinationTitle: String {

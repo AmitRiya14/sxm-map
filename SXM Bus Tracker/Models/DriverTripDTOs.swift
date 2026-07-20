@@ -103,6 +103,29 @@ struct ActiveDriverTripResponseDTO: Codable, Equatable {
     let trip: DriverTripDTO?
 }
 
+struct DriverShiftSummaryDTO: Codable, Equatable {
+    let tripCount: Int
+    let completedTripCount: Int
+    let totalServiceSeconds: Int
+    let lastTripEndedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case tripCount = "trip_count"
+        case completedTripCount = "completed_trip_count"
+        case totalServiceSeconds = "total_service_seconds"
+        case lastTripEndedAt = "last_trip_ended_at"
+    }
+
+    var summary: DriverShiftSummary {
+        DriverShiftSummary(tripCount: tripCount, completedTripCount: completedTripCount, totalServiceSeconds: totalServiceSeconds, lastTripEndedAt: lastTripEndedAt)
+    }
+}
+
+struct DriverTripHistoryResponseDTO: Codable, Equatable {
+    let trips: [DriverTripDTO]
+    let summary: DriverShiftSummaryDTO
+}
+
 struct StartDriverTripRequestDTO: Codable, Equatable {
     let vehicleID: String
     let routeID: String

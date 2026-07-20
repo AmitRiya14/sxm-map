@@ -55,7 +55,7 @@ struct AppRootView: View {
                     )
                 case .driver:
                     DriverRootView()
-                case .admin:
+                case .admin, .operations:
                     AdminRootView(serviceAlertStore: serviceAlertStore)
                 }
             }

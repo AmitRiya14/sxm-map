@@ -6,6 +6,8 @@ struct SignInView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var signInTask: Task<Void, Never>?
+    @State private var isShowingPasswordRecovery = false
+    @State private var passwordResetToken = ""
     
     private var isSigningIn: Bool {
         session.authenticationState == .signingIn || signInTask != nil
@@ -63,6 +65,11 @@ struct SignInView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(!canSubmit)
+
+                        Button("Forgot password?") {
+                            isShowingPasswordRecovery = true
+                        }
+                        .disabled(isSigningIn)
                     }
                     .textFieldStyle(.roundedBorder)
                     
@@ -104,6 +111,16 @@ struct SignInView: View {
             }
             .navigationTitle("Account")
         }
+        .sheet(isPresented: $isShowingPasswordRecovery) {
+            PasswordRecoveryView(initialEmail: email, initialToken: passwordResetToken)
+        }
+        .onOpenURL { url in
+            guard url.host == "reset-password",
+                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let token = components.queryItems?.first(where: { $0.name == "token" })?.value else { return }
+            passwordResetToken = token
+            isShowingPasswordRecovery = true
+        }
         .dynamicTypeSize(...DynamicTypeSize.accessibility3)
     }
     
@@ -138,3 +155,121 @@ struct SignInView: View {
     }
     #endif
 }
+
+private struct PasswordRecoveryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var email: String
+    @State private var token: String
+    @State private var newPassword = ""
+    @State private var confirmation = ""
+    @State private var message: String?
+    @State private var isWorking = false
+
+    init(initialEmail: String, initialToken: String) {
+        _email = State(initialValue: initialEmail)
+        _token = State(initialValue: initialToken)
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("Request Reset") {
+                    TextField("Account email", text: $email)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Send Reset Instructions") {
+                        Task { await requestReset() }
+                    }
+                    .disabled(isWorking || !email.contains("@"))
+                    Text("For privacy, the response is the same whether or not an eligible account exists.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
+                Section("Set New Password") {
+                    TextField("Reset token", text: $token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("New password", text: $newPassword)
+                        .textContentType(.newPassword)
+                    SecureField("Confirm password", text: $confirmation)
+                        .textContentType(.newPassword)
+                    Text("Use at least 12 characters with uppercase, lowercase, and a number.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Button("Update Password") {
+                        Task { await confirmReset() }
+                    }
+                    .disabled(isWorking || token.count < 32 || newPassword.count < 12 || newPassword != confirmation)
+                }
+
+                if let message {
+                    Section("Status") { Text(message).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
+            .navigationTitle("Password Recovery")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func requestReset() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            message = try await PasswordRecoveryService().request(email: email)
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func confirmReset() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            message = try await PasswordRecoveryService().confirm(token: token, newPassword: newPassword)
+            newPassword = ""
+            confirmation = ""
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+}
+
+private struct PasswordRecoveryService {
+    private let client = APIClient()
+
+    func request(email: String) async throws -> String {
+        let body = PasswordResetRequestDTO(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
+        let response: PasswordResetMessageDTO = try await client.post(body, to: endpoint("request"))
+        return response.message
+    }
+
+    func confirm(token: String, newPassword: String) async throws -> String {
+        let body = PasswordResetConfirmDTO(token: token.trimmingCharacters(in: .whitespacesAndNewlines), newPassword: newPassword)
+        let response: PasswordResetMessageDTO = try await client.post(body, to: endpoint("confirm"))
+        return response.message
+    }
+
+    private func endpoint(_ action: String) -> URL {
+        AppConfiguration.current.apiBaseURL
+            .appendingPathComponent("api")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("auth")
+            .appendingPathComponent("password-reset")
+            .appendingPathComponent(action)
+    }
+}
+
+private struct PasswordResetRequestDTO: Codable { let email: String }
+private struct PasswordResetConfirmDTO: Codable {
+    let token: String
+    let newPassword: String
+    enum CodingKeys: String, CodingKey { case token; case newPassword = "new_password" }
+}
+private struct PasswordResetMessageDTO: Codable { let message: String }

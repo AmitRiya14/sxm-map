@@ -20,6 +20,13 @@ final class AdminViewModel: ObservableObject {
     @Published private(set) var passengerReports: [AdminPassengerReport] = []
     @Published private(set) var isRefreshingPassengerReports = false
     @Published private(set) var passengerReportsErrorMessage: String?
+    @Published private(set) var driverAccounts: [AdminDriverAccount] = []
+    @Published private(set) var isRefreshingDriverAccounts = false
+    @Published private(set) var driverAccountsErrorMessage: String?
+    @Published private(set) var fleetVehicles: [AdminFleetVehicle] = []
+    @Published private(set) var managedVehicles: [AdminManagedVehicle] = []
+    @Published private(set) var operationalStatistics: AdminOperationalStatistics?
+    @Published private(set) var auditEntries: [AdminAuditEntry] = []
     let drivers: [DriverProfile]
     let demoVehicles: [DriverVehicleAssignment]
     private var operationsService: (any AdminOperationsProviding)?
@@ -135,6 +142,90 @@ final class AdminViewModel: ObservableObject {
             passengerReportsErrorMessage = error.localizedDescription
         }
     }
+
+    func refreshDriverAccounts() async {
+        guard !isRefreshingDriverAccounts, let operationsService else { return }
+        isRefreshingDriverAccounts = true
+        driverAccountsErrorMessage = nil
+        defer { isRefreshingDriverAccounts = false }
+        do {
+            driverAccounts = try await operationsService.fetchDriverAccounts()
+        } catch {
+            driverAccountsErrorMessage = error.localizedDescription
+        }
+    }
+
+    func createDriver(email: String, displayName: String) async -> Bool {
+        guard let operationsService else { return false }
+        driverAccountsErrorMessage = nil
+        do {
+            let created = try await operationsService.createDriver(email: email, displayName: displayName)
+            driverAccounts.insert(created, at: 0)
+            return true
+        } catch {
+            driverAccountsErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func updateDriverStatus(_ driverID: String, status: AccountStatus) async {
+        guard let operationsService else { return }
+        do {
+            let updated = try await operationsService.updateDriverStatus(driverID: driverID, status: status)
+            if let index = driverAccounts.firstIndex(where: { $0.id == updated.id }) {
+                driverAccounts[index] = updated
+            }
+            if status == .active { AppNotificationManager.shared.post(.driverApproval, title: "Driver approved", body: "\(updated.displayName) can now sign in.", identifier: "driver-approved-\(driverID)") }
+        } catch {
+            driverAccountsErrorMessage = error.localizedDescription
+        }
+    }
+
+    func refreshFleetAndVehicles() async {
+        guard let operationsService else { return }
+        operationsErrorMessage = nil
+        do {
+            async let fleet = operationsService.fetchFleet()
+            async let vehicles = operationsService.fetchVehicles()
+            async let statistics = operationsService.fetchOperationalStatistics()
+            fleetVehicles = try await fleet
+            managedVehicles = try await vehicles
+            operationalStatistics = try await statistics
+        } catch {
+            operationsErrorMessage = error.localizedDescription
+        }
+    }
+
+    func createVehicle(id: String, code: String, displayName: String, driverID: String?) async -> Bool {
+        guard let operationsService else { return false }
+        do {
+            let vehicle = try await operationsService.createVehicle(id: id, code: code, displayName: displayName, driverID: driverID)
+            managedVehicles.append(vehicle)
+            managedVehicles.sort { $0.vehicleCode < $1.vehicleCode }
+            await refreshFleetAndVehicles()
+            return true
+        } catch {
+            operationsErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func updateVehicle(_ vehicleID: String, driverID: String?, clearAssignment: Bool, isActive: Bool) async {
+        guard let operationsService else { return }
+        do {
+            _ = try await operationsService.updateVehicle(vehicleID: vehicleID, driverID: driverID, clearAssignment: clearAssignment, isActive: isActive)
+            await refreshFleetAndVehicles()
+            await refreshDriverAccounts()
+        } catch {
+            operationsErrorMessage = error.localizedDescription
+        }
+    }
+
+    func refreshAuditHistory() async {
+        guard let operationsService else { return }
+        do { auditEntries = try await operationsService.fetchAuditHistory() }
+        catch { operationsErrorMessage = error.localizedDescription }
+    }
     
     var totalDemoRoutes: Int {
         routes.count
@@ -168,6 +259,27 @@ protocol AdminOperationsProviding {
     func expireStaleTrip(tripID: String) async throws -> ExpireStaleTripResponse
     func fetchPassengerReports(status: PassengerReportReviewStatus?) async throws -> [AdminPassengerReport]
     func updatePassengerReport(reportID: String, status: PassengerReportReviewStatus, adminNote: String?) async throws -> AdminPassengerReport
+    func fetchDriverAccounts() async throws -> [AdminDriverAccount]
+    func createDriver(email: String, displayName: String) async throws -> AdminDriverAccount
+    func updateDriverStatus(driverID: String, status: AccountStatus) async throws -> AdminDriverAccount
+    func fetchFleet() async throws -> [AdminFleetVehicle]
+    func fetchVehicles() async throws -> [AdminManagedVehicle]
+    func fetchOperationalStatistics() async throws -> AdminOperationalStatistics
+    func createVehicle(id: String, code: String, displayName: String, driverID: String?) async throws -> AdminManagedVehicle
+    func updateVehicle(vehicleID: String, driverID: String?, clearAssignment: Bool, isActive: Bool) async throws -> AdminManagedVehicle
+    func fetchAuditHistory() async throws -> [AdminAuditEntry]
+}
+
+extension AdminOperationsProviding {
+    func fetchDriverAccounts() async throws -> [AdminDriverAccount] { [] }
+    func createDriver(email: String, displayName: String) async throws -> AdminDriverAccount { throw AuthenticationError.unauthorizedRoleAccess }
+    func updateDriverStatus(driverID: String, status: AccountStatus) async throws -> AdminDriverAccount { throw AuthenticationError.unauthorizedRoleAccess }
+    func fetchFleet() async throws -> [AdminFleetVehicle] { [] }
+    func fetchVehicles() async throws -> [AdminManagedVehicle] { [] }
+    func fetchOperationalStatistics() async throws -> AdminOperationalStatistics { .empty }
+    func createVehicle(id: String, code: String, displayName: String, driverID: String?) async throws -> AdminManagedVehicle { throw AuthenticationError.unauthorizedRoleAccess }
+    func updateVehicle(vehicleID: String, driverID: String?, clearAssignment: Bool, isActive: Bool) async throws -> AdminManagedVehicle { throw AuthenticationError.unauthorizedRoleAccess }
+    func fetchAuditHistory() async throws -> [AdminAuditEntry] { [] }
 }
 
 struct RESTAdminOperationsService: AdminOperationsProviding {
@@ -218,6 +330,67 @@ struct RESTAdminOperationsService: AdminOperationsProviding {
         request.httpBody = try encoder.encode(body)
         let dto: AdminPassengerReportDTO = try await client.send(request)
         return dto.report
+    }
+
+    func fetchDriverAccounts() async throws -> [AdminDriverAccount] {
+        let dto: AdminDriverAccountsResponseDTO = try await client.send(request(path: "drivers"))
+        return dto.drivers.map(\.account)
+    }
+
+    func createDriver(email: String, displayName: String) async throws -> AdminDriverAccount {
+        let body = AdminDriverCreateRequestDTO(email: email, displayName: displayName, assignedVehicleIDs: [])
+        var request = request(path: "drivers", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        let dto: AdminDriverAccountDTO = try await client.send(request)
+        return dto.account
+    }
+
+    func updateDriverStatus(driverID: String, status: AccountStatus) async throws -> AdminDriverAccount {
+        let body = AdminDriverStatusUpdateRequestDTO(accountStatus: status)
+        var request = request(path: "drivers/\(driverID)/status", method: "PATCH")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        let dto: AdminDriverAccountDTO = try await client.send(request)
+        return dto.account
+    }
+
+    func fetchFleet() async throws -> [AdminFleetVehicle] {
+        let dto: AdminFleetResponseDTO = try await client.send(request(path: "operations/fleet"))
+        return dto.vehicles.map(\.vehicle)
+    }
+
+    func fetchVehicles() async throws -> [AdminManagedVehicle] {
+        let dto: AdminVehiclesResponseDTO = try await client.send(request(path: "vehicles"))
+        return dto.vehicles.map(\.vehicle)
+    }
+
+    func fetchOperationalStatistics() async throws -> AdminOperationalStatistics {
+        let dto: AdminOperationalStatisticsDTO = try await client.send(request(path: "operations/statistics"))
+        return dto.statistics
+    }
+
+    func createVehicle(id: String, code: String, displayName: String, driverID: String?) async throws -> AdminManagedVehicle {
+        let body = AdminVehicleWriteRequestDTO(id: id, vehicleCode: code, displayName: displayName, assignedDriverUserID: driverID, isActive: true)
+        var request = request(path: "vehicles", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        let dto: AdminManagedVehicleDTO = try await client.send(request)
+        return dto.vehicle
+    }
+
+    func updateVehicle(vehicleID: String, driverID: String?, clearAssignment: Bool, isActive: Bool) async throws -> AdminManagedVehicle {
+        let body = AdminVehiclePatchRequestDTO(assignedDriverUserID: driverID, clearDriverAssignment: clearAssignment, isActive: isActive)
+        var request = request(path: "vehicles/\(vehicleID)", method: "PATCH")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        let dto: AdminManagedVehicleDTO = try await client.send(request)
+        return dto.vehicle
+    }
+
+    func fetchAuditHistory() async throws -> [AdminAuditEntry] {
+        let dto: AdminAuditResponseDTO = try await client.send(request(path: "audit-logs"))
+        return dto.entries.map(\.entry)
     }
     
     private func request(path: String, method: String = "GET") -> URLRequest {
@@ -297,6 +470,139 @@ struct AdminTripSummary: Identifiable, Equatable {
     let visibleToPassengers: Bool
     let expirationAllowed: Bool
     let driverDisplayIdentifier: String?
+}
+
+struct AdminDriverAccount: Identifiable, Equatable {
+    let id: String
+    let email: String
+    let displayName: String
+    let accountStatus: AccountStatus
+    let assignedVehicleIDs: [String]
+    let createdAt: Date
+    let updatedAt: Date
+    let lastLoginAt: Date?
+}
+
+struct AdminDriverAccountDTO: Codable, Equatable {
+    let id: String
+    let email: String
+    let displayName: String
+    let accountStatus: AccountStatus
+    let assignedVehicleIDs: [String]
+    let createdAt: Date
+    let updatedAt: Date
+    let lastLoginAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, email
+        case displayName = "display_name"
+        case accountStatus = "account_status"
+        case assignedVehicleIDs = "assigned_vehicle_ids"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case lastLoginAt = "last_login_at"
+    }
+
+    var account: AdminDriverAccount {
+        AdminDriverAccount(id: id, email: email, displayName: displayName, accountStatus: accountStatus, assignedVehicleIDs: assignedVehicleIDs, createdAt: createdAt, updatedAt: updatedAt, lastLoginAt: lastLoginAt)
+    }
+}
+
+struct AdminDriverAccountsResponseDTO: Codable, Equatable {
+    let drivers: [AdminDriverAccountDTO]
+}
+
+struct AdminDriverCreateRequestDTO: Codable, Equatable {
+    let email: String
+    let displayName: String
+    let assignedVehicleIDs: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case displayName = "display_name"
+        case assignedVehicleIDs = "assigned_vehicle_ids"
+    }
+}
+
+struct AdminDriverStatusUpdateRequestDTO: Codable, Equatable {
+    let accountStatus: AccountStatus
+
+    enum CodingKeys: String, CodingKey {
+        case accountStatus = "account_status"
+    }
+}
+
+struct AdminManagedVehicle: Identifiable, Equatable {
+    let id: String
+    let vehicleCode: String
+    let displayName: String
+    let assignedDriverUserID: String?
+    let assignedDriverDisplayName: String?
+    let isActive: Bool
+}
+
+struct AdminManagedVehicleDTO: Codable, Equatable {
+    let id: String
+    let vehicleCode: String
+    let displayName: String
+    let assignedDriverUserID: String?
+    let assignedDriverDisplayName: String?
+    let isActive: Bool
+    enum CodingKeys: String, CodingKey {
+        case id
+        case vehicleCode = "vehicle_code"
+        case displayName = "display_name"
+        case assignedDriverUserID = "assigned_driver_user_id"
+        case assignedDriverDisplayName = "assigned_driver_display_name"
+        case isActive = "is_active"
+    }
+    var vehicle: AdminManagedVehicle { AdminManagedVehicle(id: id, vehicleCode: vehicleCode, displayName: displayName, assignedDriverUserID: assignedDriverUserID, assignedDriverDisplayName: assignedDriverDisplayName, isActive: isActive) }
+}
+
+struct AdminVehiclesResponseDTO: Codable { let vehicles: [AdminManagedVehicleDTO] }
+
+struct AdminVehicleWriteRequestDTO: Codable {
+    let id: String; let vehicleCode: String; let displayName: String; let assignedDriverUserID: String?; let isActive: Bool
+    enum CodingKeys: String, CodingKey { case id; case vehicleCode = "vehicle_code"; case displayName = "display_name"; case assignedDriverUserID = "assigned_driver_user_id"; case isActive = "is_active" }
+}
+
+struct AdminVehiclePatchRequestDTO: Codable {
+    let assignedDriverUserID: String?; let clearDriverAssignment: Bool; let isActive: Bool
+    enum CodingKeys: String, CodingKey { case assignedDriverUserID = "assigned_driver_user_id"; case clearDriverAssignment = "clear_driver_assignment"; case isActive = "is_active" }
+}
+
+struct AdminFleetVehicle: Identifiable, Equatable {
+    var id: String { vehicleID }
+    let vehicleID: String; let vehicleCode: String; let displayName: String; let fleetStatus: String
+    let operationalStatus: String?; let routeID: String?; let routeDisplayName: String?
+    let latitude: Double?; let longitude: Double?; let lastReceivedAt: Date?; let assignedDriverDisplayName: String?
+}
+
+struct AdminFleetVehicleDTO: Codable {
+    let vehicleID: String; let vehicleCode: String; let displayName: String; let fleetStatus: String
+    let operationalStatus: String?; let routeID: String?; let routeDisplayName: String?
+    let latitude: Double?; let longitude: Double?; let lastReceivedAt: Date?; let assignedDriverDisplayName: String?
+    enum CodingKeys: String, CodingKey { case vehicleID = "vehicle_id"; case vehicleCode = "vehicle_code"; case displayName = "display_name"; case fleetStatus = "fleet_status"; case operationalStatus = "operational_status"; case routeID = "route_id"; case routeDisplayName = "route_display_name"; case latitude, longitude; case lastReceivedAt = "last_received_at"; case assignedDriverDisplayName = "assigned_driver_display_name" }
+    var vehicle: AdminFleetVehicle { AdminFleetVehicle(vehicleID: vehicleID, vehicleCode: vehicleCode, displayName: displayName, fleetStatus: fleetStatus, operationalStatus: operationalStatus, routeID: routeID, routeDisplayName: routeDisplayName, latitude: latitude, longitude: longitude, lastReceivedAt: lastReceivedAt, assignedDriverDisplayName: assignedDriverDisplayName) }
+}
+struct AdminFleetResponseDTO: Codable { let vehicles: [AdminFleetVehicleDTO] }
+
+struct AdminOperationalStatistics: Equatable {
+    let generatedAt: Date; let totalTrips: Int; let completedTrips: Int; let activeTrips: Int; let totalLocationEvents: Int; let activeRoutesWithService: Int; let activeRouteCount: Int; let routeCoveragePercent: Double
+    static let empty = AdminOperationalStatistics(generatedAt: .distantPast, totalTrips: 0, completedTrips: 0, activeTrips: 0, totalLocationEvents: 0, activeRoutesWithService: 0, activeRouteCount: 0, routeCoveragePercent: 0)
+}
+struct AdminOperationalStatisticsDTO: Codable {
+    let generatedAt: Date; let totalTrips: Int; let completedTrips: Int; let activeTrips: Int; let totalLocationEvents: Int; let activeRoutesWithService: Int; let activeRouteCount: Int; let routeCoveragePercent: Double
+    enum CodingKeys: String, CodingKey { case generatedAt = "generated_at"; case totalTrips = "total_trips"; case completedTrips = "completed_trips"; case activeTrips = "active_trips"; case totalLocationEvents = "total_location_events"; case activeRoutesWithService = "active_routes_with_service"; case activeRouteCount = "active_route_count"; case routeCoveragePercent = "route_coverage_percent" }
+    var statistics: AdminOperationalStatistics { AdminOperationalStatistics(generatedAt: generatedAt, totalTrips: totalTrips, completedTrips: completedTrips, activeTrips: activeTrips, totalLocationEvents: totalLocationEvents, activeRoutesWithService: activeRoutesWithService, activeRouteCount: activeRouteCount, routeCoveragePercent: routeCoveragePercent) }
+}
+
+struct AdminAuditEntry: Identifiable, Equatable { let id: String; let actorName: String; let action: String; let targetType: String; let targetID: String?; let details: String?; let createdAt: Date }
+private struct AdminAuditResponseDTO: Decodable { let entries: [AdminAuditEntryDTO] }
+private struct AdminAuditEntryDTO: Decodable {
+    let id: String; let actorName: String; let action: String; let targetType: String; let targetID: String?; let details: String?; let createdAt: Date
+    enum CodingKeys: String, CodingKey { case id, action, details; case actorName = "actor_name"; case targetType = "target_type"; case targetID = "target_id"; case createdAt = "created_at" }
+    var entry: AdminAuditEntry { .init(id: id, actorName: actorName, action: action, targetType: targetType, targetID: targetID, details: details, createdAt: createdAt) }
 }
 
 enum PassengerReportReviewStatus: String, Codable, CaseIterable, Identifiable {

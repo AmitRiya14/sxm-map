@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import MapKit
 
 enum WalkingManeuver: String, Codable, Equatable {
     case start
@@ -229,24 +230,75 @@ struct FallbackWalkingDirectionsProvider: WalkingDirectionsProviding {
     }
 }
 
+struct MapKitWalkingDirectionsProvider: WalkingDirectionsProviding {
+    func walkingRoute(from origin: CLLocationCoordinate2D, to pickupPoint: PickupPoint) async -> WalkingRoute {
+        let fallback = WalkingDirectionsFactory.fallbackRoute(from: origin, to: pickupPoint)
+        let request = MKDirections.Request()
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: origin))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(
+            latitude: pickupPoint.latitude,
+            longitude: pickupPoint.longitude
+        )))
+        request.transportType = .walking
+        request.requestsAlternateRoutes = false
+
+        do {
+            guard let route = try await MKDirections(request: request).calculate().routes.first else { return fallback }
+            var coordinates = Array(repeating: CLLocationCoordinate2D(), count: route.polyline.pointCount)
+            route.polyline.getCoordinates(&coordinates, range: NSRange(location: 0, length: route.polyline.pointCount))
+            let steps = route.steps.enumerated().compactMap { index, step -> WalkingStep? in
+                let instruction = step.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !instruction.isEmpty else { return nil }
+                return WalkingStep(
+                    order: index,
+                    maneuver: Self.maneuver(for: instruction, isLast: index == route.steps.count - 1),
+                    instruction: instruction,
+                    distanceMetres: step.distance
+                )
+            }
+            guard coordinates.count > 1 else { return fallback }
+            return WalkingRoute(
+                distanceMetres: route.distance,
+                estimatedDurationSeconds: route.expectedTravelTime,
+                coordinates: coordinates,
+                steps: steps,
+                source: .realProvider,
+                availability: .available,
+                message: nil
+            )
+        } catch {
+            AppLogger.debug("MapKit walking directions unavailable: \(error.localizedDescription)", category: .network)
+            return fallback
+        }
+    }
+
+    private static func maneuver(for instruction: String, isLast: Bool) -> WalkingManeuver {
+        let value = instruction.lowercased()
+        if isLast || value.contains("destination") || value.contains("arrive") { return .arrive }
+        if value.contains("left") { return .turnLeft }
+        if value.contains("right") { return .turnRight }
+        if value.contains("start") || value.contains("head ") { return .start }
+        return .continueStraight
+    }
+}
+
 enum WalkingDirectionsFactory {
     static func provider(configuration: WalkingDirectionsConfiguration = .current) -> WalkingDirectionsProviding {
         guard configuration.baseURL != nil,
               configuration.provider.lowercased() != "fallback" else {
-            return FallbackWalkingDirectionsProvider()
+            return MapKitWalkingDirectionsProvider()
         }
-        return FallbackWalkingDirectionsProvider()
+        return MapKitWalkingDirectionsProvider()
     }
 
     static func provider(
         appConfiguration: AppConfiguration,
         authenticatedClient: AuthenticatedAPIClient?
     ) -> WalkingDirectionsProviding {
-        guard appConfiguration.authenticationMode.usesRESTAuthentication,
-              let authenticatedClient else {
-            return FallbackWalkingDirectionsProvider()
-        }
-        return RESTWalkingDirectionsProvider(baseURL: appConfiguration.apiBaseURL, client: authenticatedClient)
+        // MapKit supplies road-following pedestrian geometry directly on the passenger's
+        // device. The REST provider remains available for deployments that choose to
+        // configure a third-party directions service later.
+        return MapKitWalkingDirectionsProvider()
     }
 
     static func fallbackRoute(from origin: CLLocationCoordinate2D, to pickupPoint: PickupPoint) -> WalkingRoute {

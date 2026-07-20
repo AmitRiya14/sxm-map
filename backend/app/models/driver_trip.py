@@ -18,8 +18,9 @@ class DriverOperationalStatus(str, enum.Enum):
     in_service = "in_service"
     delayed = "delayed"
     full = "full"
-    temporarily_unavailable = "temporarily_unavailable"
-    ending_service = "ending_service"
+    breakdown = "breakdown"
+    out_of_service = "out_of_service"
+    emergency = "emergency"
 
 
 class Vehicle(Base):

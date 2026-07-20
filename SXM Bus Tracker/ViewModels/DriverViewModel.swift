@@ -30,6 +30,8 @@ final class DriverViewModel: ObservableObject {
     @Published var passengerStatusNote = ""
     @Published private(set) var isSavingOperationalStatus = false
     @Published private(set) var operationalStatusErrorMessage: String?
+    @Published private(set) var recentTrips: [DriverTripSession] = []
+    @Published private(set) var shiftSummary: DriverShiftSummary = .empty
     
     @Published private(set) var availableVehicles: [DriverVehicleAssignment]
     @Published private(set) var availableRoutes: [BusRoute]
@@ -108,6 +110,9 @@ final class DriverViewModel: ObservableObject {
         do {
             availableVehicles = try await service.fetchVehicles()
             availableRoutes = try await service.fetchRoutes().filter(\.isActive)
+            let history = try await service.fetchTripHistory(driver: driverProfile)
+            recentTrips = history.0
+            shiftSummary = history.1
             selectedVehicle = availableVehicles.first
             selectedRoute = availableRoutes.first
             if let restoredTrip = try await service.fetchActiveTrip(driver: driverProfile) {
@@ -159,6 +164,10 @@ final class DriverViewModel: ObservableObject {
             stopTripWork(clearQueue: true)
             tripStatus = .ended
             connectionStatus = .offline
+            recentTrips.insert(ended, at: 0)
+            let history = try await service.fetchTripHistory(driver: driverProfile)
+            recentTrips = history.0
+            shiftSummary = history.1
             AppLogger.debug("Trip ended: \(ended.id)", category: .location)
         } catch {
             serviceErrorMessage = error.localizedDescription

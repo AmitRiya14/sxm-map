@@ -6,6 +6,7 @@ struct RouteRecommendationService {
     private let transferCatalog: TransferCatalog
     private let maximumDirectBoardingWalkingDistance: CLLocationDistance = 1_600
     private let maximumTransferFirstBoardingWalkingDistance: CLLocationDistance = 1_600
+    private let maximumDestinationDistanceFromRoute: CLLocationDistance = 700
     
     init(
         routeGeometries: [String: RouteGeometry] = RouteGeometry.loadBundledGeometries(),
@@ -67,9 +68,11 @@ struct RouteRecommendationService {
         liveVehicles: [LiveVehicle]
     ) -> [RouteRecommendation] {
         availableRoutes.compactMap { route -> RouteRecommendation? in
+            let isCoordinateDestination = destination.id.hasPrefix("external:")
             guard route.isActive,
                   destination.supportedRouteGroupIDs.contains(route.routeGroupID),
-                  route.destinationIDs.contains(destination.id),
+                  (isCoordinateDestination || route.destinationIDs.contains(destination.id)),
+                  (!isCoordinateDestination || routeServesCoordinate(destination.coordinate, route: route)),
                   let boardingPickup = bestBoardingPickup(
                     on: route,
                     before: destination.coordinate,
@@ -137,6 +140,7 @@ struct RouteRecommendationService {
         let pickupsByID = Dictionary(uniqueKeysWithValues: pickupPoints.map { ($0.id, $0) })
         
         return transferCatalog.activeTransfers.compactMap { transfer -> RouteRecommendation? in
+            let isCoordinateDestination = destination.id.hasPrefix("external:")
             guard let firstRoute = routesByID[transfer.fromRouteID],
                   let secondRoute = routesByID[transfer.toRouteID],
                   firstRoute.isActive,
@@ -144,7 +148,8 @@ struct RouteRecommendationService {
                   firstRoute.routeID != secondRoute.routeID,
                   firstRoute.routeGroupID != secondRoute.routeGroupID,
                   destination.supportedRouteGroupIDs.contains(secondRoute.routeGroupID),
-                  secondRoute.destinationIDs.contains(destination.id),
+                  (isCoordinateDestination || secondRoute.destinationIDs.contains(destination.id)),
+                  (!isCoordinateDestination || routeServesCoordinate(destination.coordinate, route: secondRoute)),
                   let transferArrivalPickup = pickupsByID[transfer.arrivalPickupPointID],
                   let transferDeparturePickup = pickupsByID[transfer.departurePickupPointID],
                   transferArrivalPickup.routeIDs.contains(firstRoute.routeID),
@@ -316,6 +321,12 @@ struct RouteRecommendationService {
         }
         
         return projection.progressAlongRouteMetres
+    }
+
+    private func routeServesCoordinate(_ coordinate: CLLocationCoordinate2D?, route: BusRoute) -> Bool {
+        guard let coordinate, let geometry = routeGeometries[route.routeID],
+              let projection = RouteDistanceCalculator.project(coordinate: coordinate, on: geometry.coordinates) else { return false }
+        return projection.distanceFromRouteMetres <= maximumDestinationDistanceFromRoute
     }
     
     private func coordinate(for pickupPoint: PickupPoint) -> CLLocationCoordinate2D {

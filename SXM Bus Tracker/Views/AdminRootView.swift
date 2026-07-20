@@ -1,4 +1,5 @@
 import Combine
+import MapKit
 import SwiftUI
 
 struct AdminRootView: View {
@@ -23,6 +24,13 @@ struct AdminRootView: View {
     @State private var isConfirmingAlertDeactivation = false
     @State private var reportStatusFilter: PassengerReportReviewStatus? = .new
     @State private var reportAdminNote = ""
+    @State private var newDriverName = ""
+    @State private var newDriverEmail = ""
+    @State private var newVehicleID = ""
+    @State private var newVehicleCode = ""
+    @State private var newVehicleName = ""
+    @State private var newVehicleDriverID: String?
+    private var isFullAdmin: Bool { session.authenticatedUser?.permissions.contains("admin:full") == true || session.currentRole == .admin }
     
     var body: some View {
         NavigationView {
@@ -45,23 +53,17 @@ struct AdminRootView: View {
                     NavigationLink("Operations") {
                         operationsView
                     }
-                    NavigationLink("Routes") {
-                        routeList
+                    NavigationLink("Fleet Map") {
+                        fleetMapView
                     }
-                    NavigationLink("Pickup Points") {
-                        pickupList
-                    }
-                    NavigationLink("Vehicles") {
-                        vehicleList
-                    }
-                    NavigationLink("Drivers") {
-                        driverList
-                    }
-                    NavigationLink("Transfers") {
-                        transferList
-                    }
-                    NavigationLink("Destinations") {
-                        List(viewModel.destinations) { Text($0.displayName) }.navigationTitle("Destinations")
+                    if isFullAdmin {
+                        NavigationLink("Routes") { routeList }
+                        NavigationLink("Pickup Points") { pickupList }
+                        NavigationLink("Vehicles") { vehicleList }
+                        NavigationLink("Drivers") { driverList }
+                        NavigationLink("Transfers") { transferList }
+                        NavigationLink("Destinations") { List(viewModel.destinations) { Text($0.displayName) }.navigationTitle("Destinations") }
+                        NavigationLink("Audit History") { auditHistoryView }
                     }
                     NavigationLink("Service Alerts") {
                         serviceAlertList
@@ -78,7 +80,7 @@ struct AdminRootView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .navigationTitle("Admin")
+            .navigationTitle(isFullAdmin ? "Admin" : "Operations")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -110,11 +112,27 @@ struct AdminRootView: View {
             await viewModel.refreshOperations()
             await viewModel.refreshTrips(filter: adminTripFilter)
             await viewModel.refreshPassengerReports(status: reportStatusFilter)
+            if isFullAdmin { await viewModel.refreshDriverAccounts(); await viewModel.refreshAuditHistory() }
+            await viewModel.refreshFleetAndVehicles()
             await serviceAlertStore.refreshAdminAlerts()
         }
         .onReceive(networkStore.$result.compactMap { $0 }) { result in
             viewModel.applyNetworkResult(result)
         }
+    }
+
+    private var auditHistoryView: some View {
+        List {
+            if viewModel.auditEntries.isEmpty { ContentUnavailableView("No Audit Events", systemImage: "clock.badge.checkmark", description: Text("Administrative changes will appear here.")) }
+            ForEach(viewModel.auditEntries) { entry in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(entry.action.replacingOccurrences(of: ".", with: " ").capitalized).font(.headline)
+                    Text("\(entry.actorName) · \(entry.targetType) \(entry.targetID ?? "")").font(.subheadline)
+                    if let details = entry.details { Text(details).font(.caption).foregroundStyle(.secondary) }
+                    Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                }.padding(.vertical, 4).accessibilityElement(children: .combine)
+            }
+        }.navigationTitle("Audit History").refreshable { await viewModel.refreshAuditHistory() }
     }
     
     private func summaryRow(_ title: String, value: Int, systemImage: String) -> some View {
@@ -545,23 +563,195 @@ struct AdminRootView: View {
     }
     
     private var vehicleList: some View {
-        List(viewModel.demoVehicles) { vehicle in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(vehicle.displayName)
-                    .font(.headline)
-                Text(vehicle.id)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+        List {
+            Section("Create Vehicle") {
+                TextField("Vehicle ID", text: $newVehicleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Public code", text: $newVehicleCode)
+                TextField("Display name", text: $newVehicleName)
+                Picker("Assigned Driver", selection: $newVehicleDriverID) {
+                    Text("Unassigned").tag(String?.none)
+                    ForEach(viewModel.driverAccounts) { driver in
+                        Text(driver.displayName).tag(String?.some(driver.id))
+                    }
+                }
+                Button {
+                    Task {
+                        if await viewModel.createVehicle(id: newVehicleID, code: newVehicleCode, displayName: newVehicleName, driverID: newVehicleDriverID) {
+                            newVehicleID = ""; newVehicleCode = ""; newVehicleName = ""; newVehicleDriverID = nil
+                        }
+                    }
+                } label: { Label("Create Vehicle", systemImage: "bus") }
+                .disabled(newVehicleID.isEmpty || newVehicleCode.isEmpty || newVehicleName.isEmpty)
+            }
+
+            Section("Fleet Vehicles") {
+                ForEach(viewModel.managedVehicles) { vehicle in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(vehicle.displayName).font(.headline)
+                            Spacer()
+                            Text(vehicle.isActive ? "Active" : "Inactive").font(.caption).foregroundColor(.secondary)
+                        }
+                        Text("\(vehicle.vehicleCode) • \(vehicle.id)").font(.caption).foregroundColor(.secondary)
+                        Text(vehicle.assignedDriverDisplayName.map { "Assigned to \($0)" } ?? "Unassigned")
+                            .font(.caption).foregroundColor(.secondary)
+                        HStack {
+                            if vehicle.assignedDriverUserID != nil {
+                                Button("Unassign") { Task { await viewModel.updateVehicle(vehicle.id, driverID: nil, clearAssignment: true, isActive: vehicle.isActive) } }
+                            }
+                            Button(vehicle.isActive ? "Deactivate" : "Activate") {
+                                Task { await viewModel.updateVehicle(vehicle.id, driverID: nil, clearAssignment: false, isActive: !vehicle.isActive) }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 3)
+                }
             }
         }
         .navigationTitle("Vehicles")
+        .refreshable { await viewModel.refreshFleetAndVehicles() }
+    }
+
+    private var fleetMapView: some View {
+        List {
+            if !fleetVehiclesWithCoordinates.isEmpty {
+                Section {
+                    Map {
+                        ForEach(fleetVehiclesWithCoordinates) { vehicle in
+                            Marker(vehicle.vehicleCode, coordinate: CLLocationCoordinate2D(latitude: vehicle.latitude!, longitude: vehicle.longitude!))
+                                .tint(fleetColor(vehicle.fleetStatus))
+                        }
+                    }
+                    .frame(height: 320)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            Section("Fleet Status") {
+                ForEach(viewModel.fleetVehicles) { vehicle in
+                    HStack(alignment: .top, spacing: 10) {
+                        Circle().fill(fleetColor(vehicle.fleetStatus)).frame(width: 12, height: 12).padding(.top, 4)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(vehicle.vehicleCode).font(.headline)
+                            Text(vehicle.fleetStatus.replacingOccurrences(of: "_", with: " ").capitalized)
+                            Text(vehicle.routeDisplayName ?? "No active route").font(.caption).foregroundColor(.secondary)
+                            Text(vehicle.lastReceivedAt.map { JourneyPresentationFormatter.lastUpdated($0) } ?? "No recent location").font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+            if let statistics = viewModel.operationalStatistics {
+                Section("Operating Statistics") {
+                    operationsTextRow("Total trips", value: "\(statistics.totalTrips)")
+                    operationsTextRow("Completed trips", value: "\(statistics.completedTrips)")
+                    operationsTextRow("Location events", value: "\(statistics.totalLocationEvents)")
+                    operationsTextRow("Routes with active service", value: "\(statistics.activeRoutesWithService) of \(statistics.activeRouteCount)")
+                    Label("Provisional — not geographic coverage", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                    operationsTextRow("Routes currently running", value: "\(statistics.routeCoveragePercent.formatted())%")
+                    Text("This percentage only compares configured routes with active trips. It does not measure how much of Sint Maarten is covered and should not be used for planning until route mapping is verified.")
+                        .font(.caption).foregroundColor(.secondary)
+                        .accessibilityLabel("Provisional statistic. Routes currently running: \(statistics.routeCoveragePercent.formatted()) percent. Not geographic route coverage.")
+                }
+            }
+        }
+        .navigationTitle("Fleet Map")
+        .refreshable { await viewModel.refreshFleetAndVehicles() }
+    }
+
+    private var fleetVehiclesWithCoordinates: [AdminFleetVehicle] {
+        viewModel.fleetVehicles.filter { $0.latitude != nil && $0.longitude != nil }
+    }
+
+    private func fleetColor(_ status: String) -> Color {
+        switch status {
+        case "active": return .green
+        case "delayed": return .orange
+        case "stale": return .yellow
+        case "out_of_service": return .red
+        default: return .gray
+        }
     }
     
     private var driverList: some View {
-        List(viewModel.drivers) { driver in
-            Text(driver.displayName)
+        List {
+            Section("Create Driver") {
+                TextField("Full name", text: $newDriverName)
+                    .textContentType(.name)
+                TextField("Email", text: $newDriverEmail)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button {
+                    Task {
+                        if await viewModel.createDriver(
+                            email: newDriverEmail.trimmingCharacters(in: .whitespacesAndNewlines),
+                            displayName: newDriverName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        ) {
+                            newDriverEmail = ""
+                            newDriverName = ""
+                        }
+                    }
+                } label: {
+                    Label("Create Pending Driver", systemImage: "person.badge.plus")
+                }
+                .disabled(newDriverName.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || !newDriverEmail.contains("@"))
+                Text("The Driver starts as Pending. After approval, ask them to use Forgot Password to securely set their first password.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            if let error = viewModel.driverAccountsErrorMessage {
+                Section("Status") {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if viewModel.isRefreshingDriverAccounts {
+                Section { ProgressView("Loading Drivers...") }
+            } else if viewModel.driverAccounts.isEmpty {
+                Section { ContentUnavailableView("No Driver Accounts", systemImage: "person.2") }
+            } else {
+                Section("Driver Accounts") {
+                    ForEach(viewModel.driverAccounts) { driver in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text(driver.displayName).font(.headline)
+                                Spacer()
+                                Text(driver.accountStatus.rawValue.capitalized)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.secondary)
+                            }
+                            Text(driver.email).font(.caption).foregroundColor(.secondary)
+                            Text(driver.assignedVehicleIDs.isEmpty ? "No vehicle assigned" : "Vehicles: \(driver.assignedVehicleIDs.joined(separator: ", "))")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            HStack {
+                                if driver.accountStatus != .active {
+                                    Button("Approve") {
+                                        Task { await viewModel.updateDriverStatus(driver.id, status: .active) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                if driver.accountStatus != .disabled {
+                                    Button("Disable", role: .destructive) {
+                                        Task { await viewModel.updateDriverStatus(driver.id, status: .disabled) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
         }
         .navigationTitle("Drivers")
+        .refreshable { await viewModel.refreshDriverAccounts() }
     }
     
     private var transferList: some View {

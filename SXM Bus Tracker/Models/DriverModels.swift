@@ -15,8 +15,9 @@ enum DriverOperationalStatus: String, Codable, CaseIterable, Identifiable, Equat
     case inService = "in_service"
     case delayed
     case full
-    case temporarilyUnavailable = "temporarily_unavailable"
-    case endingService = "ending_service"
+    case breakdown
+    case outOfService = "out_of_service"
+    case emergency
     
     var id: String { rawValue }
     
@@ -28,10 +29,12 @@ enum DriverOperationalStatus: String, Codable, CaseIterable, Identifiable, Equat
             return "Delayed"
         case .full:
             return "Full"
-        case .temporarilyUnavailable:
-            return "Temporarily Unavailable"
-        case .endingService:
-            return "Ending Service"
+        case .breakdown:
+            return "Breakdown"
+        case .outOfService:
+            return "Out of Service"
+        case .emergency:
+            return "Emergency"
         }
     }
     
@@ -43,10 +46,12 @@ enum DriverOperationalStatus: String, Codable, CaseIterable, Identifiable, Equat
             return "Delayed"
         case .full:
             return "Full - may not accept additional passengers"
-        case .temporarilyUnavailable:
-            return "Temporarily unavailable"
-        case .endingService:
-            return "Ending service"
+        case .breakdown:
+            return "Breakdown - service interrupted"
+        case .outOfService:
+            return "Out of service"
+        case .emergency:
+            return "Emergency - service interrupted"
         }
     }
     
@@ -54,13 +59,13 @@ enum DriverOperationalStatus: String, Codable, CaseIterable, Identifiable, Equat
         switch self {
         case .inService, .delayed:
             return true
-        case .full, .temporarilyUnavailable, .endingService:
+        case .full, .breakdown, .outOfService, .emergency:
             return false
         }
     }
     
     var requiresDriverConfirmation: Bool {
-        self == .temporarilyUnavailable || self == .endingService
+        self == .breakdown || self == .outOfService || self == .emergency
     }
 }
 
@@ -120,4 +125,13 @@ struct DriverTripSession: Identifiable, Equatable {
     var operationalStatus: DriverOperationalStatus = .inService
     var passengerNote: String?
     var operationalStatusUpdatedAt: Date?
+}
+
+struct DriverShiftSummary: Equatable {
+    let tripCount: Int
+    let completedTripCount: Int
+    let totalServiceSeconds: Int
+    let lastTripEndedAt: Date?
+
+    static let empty = DriverShiftSummary(tripCount: 0, completedTripCount: 0, totalServiceSeconds: 0, lastTripEndedAt: nil)
 }

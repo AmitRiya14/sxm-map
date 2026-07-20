@@ -119,13 +119,18 @@ private struct DriverTripSetupView: View {
             }
             
             Section("Vehicle") {
+                if viewModel.availableVehicles.isEmpty {
+                    Label("No vehicle is assigned to this Driver account. Ask an Admin to assign a real vehicle before starting service.", systemImage: "bus")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 ForEach(viewModel.availableVehicles) { vehicle in
                     Button {
                         viewModel.selectedVehicle = vehicle
                     } label: {
                         selectionRow(
                             title: vehicle.displayName,
-                            subtitle: "Assigned demo vehicle",
+                            subtitle: "Assigned vehicle • (vehicle.vehicleCode)",
                             isSelected: viewModel.selectedVehicle == vehicle
                         )
                     }
@@ -133,6 +138,11 @@ private struct DriverTripSetupView: View {
             }
             
             Section("Route") {
+                if viewModel.availableRoutes.isEmpty {
+                    Label("No active route directions are available. Route assignments will appear here after an Admin configures them.", systemImage: "arrow.triangle.branch")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
                 ForEach(viewModel.availableRoutes) { route in
                     Button {
                         viewModel.selectedRoute = route
@@ -166,6 +176,26 @@ private struct DriverTripSetupView: View {
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            Section("Shift Summary") {
+                detailRow("Completed trips", value: "\(viewModel.shiftSummary.completedTripCount)")
+                detailRow("Service time", value: formattedServiceTime(viewModel.shiftSummary.totalServiceSeconds))
+                detailRow("Last trip", value: JourneyPresentationFormatter.lastUpdated(viewModel.shiftSummary.lastTripEndedAt))
+            }
+
+            if !viewModel.recentTrips.isEmpty {
+                Section("Recent Trips") {
+                    ForEach(viewModel.recentTrips.prefix(5)) { trip in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(JourneyPresentationFormatter.routeTitle(trip.route))
+                                .font(.headline)
+                            Text("\(trip.vehicle.displayName) • \(trip.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
         }
         .navigationTitle("Driver Setup")
         .toolbar {
@@ -187,6 +217,12 @@ private struct DriverTripSetupView: View {
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.trailing)
         }
+    }
+
+    private func formattedServiceTime(_ seconds: Int) -> String {
+        let hours = seconds / 3_600
+        let minutes = (seconds % 3_600) / 60
+        return hours > 0 ? "\(hours) hr \(minutes) min" : "\(minutes) min"
     }
     
     private func selectionRow(title: String, subtitle: String, isSelected: Bool) -> some View {

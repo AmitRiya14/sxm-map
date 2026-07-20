@@ -15,7 +15,9 @@ from app.schemas.driver import (
     DriverLocationUploadResponseDTO,
     DriverOperationalStatusUpdateRequestDTO,
     DriverRouteDTO,
+    DriverShiftSummaryDTO,
     DriverTripDTO,
+    DriverTripHistoryResponseDTO,
     DriverVehicleDTO,
 )
 from app.services.auth_service import AuthService
@@ -54,6 +56,28 @@ class DriverService:
             )
         )
         return self._trip_dto(trip) if trip else None
+
+    def trip_history(self, limit: int = 20) -> DriverTripHistoryResponseDTO:
+        trips = list(self.db.scalars(
+            select(DriverTrip)
+            .where(DriverTrip.driver_user_id == self.user.id)
+            .order_by(DriverTrip.started_at.desc())
+            .limit(limit)
+        ).all())
+        completed = [trip for trip in trips if trip.ended_at is not None]
+        total_seconds = sum(
+            max(0, int((trip.ended_at - trip.started_at).total_seconds()))
+            for trip in completed
+        )
+        return DriverTripHistoryResponseDTO(
+            trips=[self._trip_dto(trip) for trip in trips],
+            summary=DriverShiftSummaryDTO(
+                trip_count=len(trips),
+                completed_trip_count=len(completed),
+                total_service_seconds=total_seconds,
+                last_trip_ended_at=max((trip.ended_at for trip in completed), default=None),
+            ),
+        )
 
     def start_trip(self, vehicle_id: str, route_id: str) -> DriverTripDTO:
         existing = self.active_trip()

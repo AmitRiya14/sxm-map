@@ -2,6 +2,7 @@ import SwiftUI
 import MapLibre
 import CoreLocation
 import Combine
+import MapKit
 
 // 1. This tells Xcode how to draw the map canvas using MapLibre
 struct SXMMapView: UIViewRepresentable {
@@ -11,9 +12,12 @@ struct SXMMapView: UIViewRepresentable {
     let selectedRouteID: String?
     let selectedRouteIDs: [String]
     let selectedVehicleID: String?
+    let followsSelectedVehicle: Bool
     let recommendedPickupPoint: PickupPoint?
     let transferPoint: PickupPoint?
     let walkingRoute: WalkingRoute?
+    let destinationWalkingRoute: WalkingRoute?
+    let destinationCoordinate: CLLocationCoordinate2D?
     let walkingRouteProgress: WalkingRouteProgress?
     let walkingRouteOriginCoordinate: CLLocationCoordinate2D?
     let walkingStartDraftCoordinate: CLLocationCoordinate2D?
@@ -53,6 +57,8 @@ struct SXMMapView: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.enableUserLocationIfPermitted(on: uiView)
         context.coordinator.handleCenterOnUserRequestIfNeeded(on: uiView)
+        context.coordinator.followSelectedVehicleIfNeeded(on: uiView)
+        context.coordinator.handlePlaceCameraRequestIfNeeded(on: uiView)
 
         guard let style = uiView.style else {
             return
@@ -63,9 +69,12 @@ struct SXMMapView: UIViewRepresentable {
         context.coordinator.applyPickupFilterIfNeeded(on: style)
         context.coordinator.applyRecommendedPickupIfNeeded(on: style)
         context.coordinator.applyWalkingRouteIfNeeded(on: style)
+        context.coordinator.applyDestinationWalkingRouteIfNeeded(on: style)
+        context.coordinator.applyDestinationMarkerIfNeeded(on: style)
         context.coordinator.applyWalkingStartIfNeeded(on: style)
         context.coordinator.applyUserLocationLabelIfNeeded(on: style)
         context.coordinator.applyVehicleLayerIfNeeded(on: style)
+        context.coordinator.applyPlaceSearchMarkersIfNeeded(on: style)
         context.coordinator.handleFitTripRequestIfNeeded(on: uiView)
     }
 }
@@ -83,6 +92,8 @@ struct SXMMapView: UIViewRepresentable {
         private let walkingStartLabelLayerID = "sxm-walking-start-label"
         private let userLocationLabelSourceID = "sxm-user-location-label-source"
         private let userLocationLabelLayerID = "sxm-user-location-label"
+        private let placeSearchSourceID = "sxm-place-search-results"
+        private let placeSearchLayerID = "sxm-place-search-results-layer"
         private weak var pickupTapGestureRecognizer: UITapGestureRecognizer?
         private var hasConfiguredUserLocation = false
         private var lastHandledCenterOnUserRequestID: UUID?
@@ -90,11 +101,16 @@ struct SXMMapView: UIViewRepresentable {
         private var lastPickupFilterKey: String?
         private var lastRecommendedPickupKey: String?
         private var lastWalkingRouteKey: String?
+        private var lastDestinationWalkingRouteKey: String?
+        private var lastDestinationMarkerKey: String?
         private var lastWalkingStartKey: String?
         private var lastUserLocationLabelKey: String?
         private var lastVehicleLayerKey: String?
         private var lastHandledFitTripRequestID: UUID?
+        private var lastFollowedVehicleKey: String?
         private var lastNetworkDataVersion: String?
+        private var lastPlaceSearchKey: String?
+        private var lastPlaceCameraRequestID: UUID?
 
         init(_ parent: SXMMapView) {
             self.parent = parent
@@ -116,9 +132,12 @@ struct SXMMapView: UIViewRepresentable {
             applyPickupFilterIfNeeded(on: style)
             applyRecommendedPickupIfNeeded(on: style)
             applyWalkingRouteIfNeeded(on: style)
+            applyDestinationWalkingRouteIfNeeded(on: style)
+            applyDestinationMarkerIfNeeded(on: style)
             applyWalkingStartIfNeeded(on: style)
             applyUserLocationLabelIfNeeded(on: style)
             applyVehicleLayerIfNeeded(on: style)
+            applyPlaceSearchMarkersIfNeeded(on: style)
         }
 
         func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
@@ -173,6 +192,40 @@ struct SXMMapView: UIViewRepresentable {
             lastVehicleLayerKey = key
         }
 
+        func applyPlaceSearchMarkersIfNeeded(on style: MLNStyle) {
+            let selectedID = parent.viewModel.selectedPlaceSearchResult?.id
+            let key = parent.viewModel.placeSearchResults.map { "\($0.id)|\($0.latitude)|\($0.longitude)" }.joined(separator: ";") + "#\(selectedID ?? "")"
+            guard key != lastPlaceSearchKey else { return }
+            let source: MLNShapeSource
+            if let existing = style.source(withIdentifier: placeSearchSourceID) as? MLNShapeSource { source = existing }
+            else { source = MLNShapeSource(identifier: placeSearchSourceID, shape: nil, options: nil); style.addSource(source) }
+            if style.layer(withIdentifier: placeSearchLayerID) == nil {
+                let layer = MLNCircleStyleLayer(identifier: placeSearchLayerID, source: source)
+                layer.circleColor = NSExpression(forConditional: NSPredicate(format: "selected == YES"), trueExpression: NSExpression(forConstantValue: UIColor.systemPurple), falseExpression: NSExpression(forConstantValue: UIColor.systemTeal))
+                layer.circleRadius = NSExpression(forConditional: NSPredicate(format: "selected == YES"), trueExpression: NSExpression(forConstantValue: 10), falseExpression: NSExpression(forConstantValue: 7))
+                layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.white); layer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
+                style.addLayer(layer)
+            }
+            let features = parent.viewModel.placeSearchResults.map { result -> MLNPointFeature in
+                let feature = MLNPointFeature(); feature.coordinate = result.coordinate; feature.attributes = ["id": result.id, "selected": result.id == selectedID]; return feature
+            }
+            source.shape = MLNShapeCollectionFeature(shapes: features)
+            lastPlaceSearchKey = key
+        }
+
+        func handlePlaceCameraRequestIfNeeded(on mapView: MLNMapView) {
+            guard let requestID = parent.viewModel.placeCameraRequestID, requestID != lastPlaceCameraRequestID,
+                  let place = parent.viewModel.selectedPlaceSearchResult else { return }
+            lastPlaceCameraRequestID = requestID
+            mapView.setCenter(place.coordinate, zoomLevel: 16, animated: true)
+        }
+
+        func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+            let bounds = mapView.visibleCoordinateBounds
+            let region = MKCoordinateRegion(center: mapView.centerCoordinate, span: MKCoordinateSpan(latitudeDelta: abs(bounds.ne.latitude - bounds.sw.latitude), longitudeDelta: abs(bounds.ne.longitude - bounds.sw.longitude)))
+            parent.viewModel.updateVisibleMapRegion(region)
+        }
+
         func applyRecommendedPickupIfNeeded(on style: MLNStyle) {
             let key = [
                 parent.recommendedPickupPoint?.id ?? "",
@@ -195,6 +248,43 @@ struct SXMMapView: UIViewRepresentable {
 
             WalkingRouteLayerManager.addOrUpdateWalkingRoute(parent.walkingRoute, progress: parent.walkingRouteProgress, on: style)
             lastWalkingRouteKey = key
+        }
+
+        func applyDestinationWalkingRouteIfNeeded(on style: MLNStyle) {
+            let key = parent.destinationWalkingRoute?.coordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: "|") ?? "none"
+            guard key != lastDestinationWalkingRouteKey else { return }
+            DestinationWalkingRouteLayerManager.update(parent.destinationWalkingRoute, on: style)
+            lastDestinationWalkingRouteKey = key
+        }
+
+        func applyDestinationMarkerIfNeeded(on style: MLNStyle) {
+            let sourceID = "sxm-trip-destination-source"
+            let layerID = "sxm-trip-destination-circle"
+            let key = parent.destinationCoordinate.map { "\($0.latitude),\($0.longitude)" } ?? "none"
+            guard key != lastDestinationMarkerKey else { return }
+            let source: MLNShapeSource
+            if let existing = style.source(withIdentifier: sourceID) as? MLNShapeSource {
+                source = existing
+            } else {
+                source = MLNShapeSource(identifier: sourceID, shape: nil, options: nil)
+                style.addSource(source)
+            }
+            if style.layer(withIdentifier: layerID) == nil {
+                let layer = MLNCircleStyleLayer(identifier: layerID, source: source)
+                layer.circleColor = NSExpression(forConstantValue: UIColor.systemPurple)
+                layer.circleRadius = NSExpression(forConstantValue: 10)
+                layer.circleStrokeColor = NSExpression(forConstantValue: UIColor.white)
+                layer.circleStrokeWidth = NSExpression(forConstantValue: 3)
+                style.addLayer(layer)
+            }
+            if let coordinate = parent.destinationCoordinate, CLLocationCoordinate2DIsValid(coordinate) {
+                let feature = MLNPointFeature()
+                feature.coordinate = coordinate
+                source.shape = feature
+            } else {
+                source.shape = nil
+            }
+            lastDestinationMarkerKey = key
         }
 
         func applyWalkingStartIfNeeded(on style: MLNStyle) {
@@ -229,6 +319,8 @@ struct SXMMapView: UIViewRepresentable {
             lastPickupFilterKey = nil
             lastRecommendedPickupKey = nil
             lastWalkingRouteKey = nil
+            lastDestinationWalkingRouteKey = nil
+            lastDestinationMarkerKey = nil
             lastWalkingStartKey = nil
             lastUserLocationLabelKey = nil
             lastVehicleLayerKey = nil
@@ -438,6 +530,19 @@ struct SXMMapView: UIViewRepresentable {
             mapView.setCenter(location.coordinate, zoomLevel: MapConfiguration.userLocationZoomLevel, animated: true)
         }
 
+        func followSelectedVehicleIfNeeded(on mapView: MLNMapView) {
+            guard parent.followsSelectedVehicle,
+                  let selectedID = parent.selectedVehicleID,
+                  let vehicle = parent.liveVehicleService.vehicles.first(where: { $0.id == selectedID }) else {
+                lastFollowedVehicleKey = nil
+                return
+            }
+            let key = "\(vehicle.id)|\(vehicle.latitude)|\(vehicle.longitude)|\(vehicle.lastSeenAt.timeIntervalSince1970)"
+            guard key != lastFollowedVehicleKey else { return }
+            lastFollowedVehicleKey = key
+            mapView.setCenter(CLLocationCoordinate2D(latitude: vehicle.latitude, longitude: vehicle.longitude), zoomLevel: max(mapView.zoomLevel, 15), animated: true)
+        }
+
         func addPickupTapGestureRecognizerIfNeeded(to mapView: MLNMapView) {
             if let pickupTapGestureRecognizer,
                mapView.gestureRecognizers?.contains(pickupTapGestureRecognizer) == true {
@@ -466,7 +571,7 @@ struct SXMMapView: UIViewRepresentable {
             let vehicleFeatures = mapView.visibleFeatures(at: tapPoint, styleLayerIdentifiers: Set([liveVehicleLayerID]))
             if let feature = vehicleFeatures.first,
                let vehicle = liveVehicle(from: feature) {
-                parent.viewModel.selectedVehicle = vehicle
+                parent.viewModel.selectVehicle(vehicle)
                 return
             }
 

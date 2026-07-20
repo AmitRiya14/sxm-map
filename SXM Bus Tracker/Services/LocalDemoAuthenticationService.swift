@@ -83,7 +83,8 @@ final class LocalDemoAuthenticationService: AuthenticationProviding {
     static let demoAccountEmailsByRole: [AppUserRole: String] = [
         .passenger: "passenger.demo@sxmlivebus.local",
         .driver: "driver.demo@sxmlivebus.local",
-        .admin: "admin.demo@sxmlivebus.local"
+        .admin: "admin.demo@sxmlivebus.local",
+        .operations: "operations.demo@sxmlivebus.local"
     ]
     #else
     static let demoAccountEmailsByRole: [AppUserRole: String] = [:]
@@ -124,6 +125,18 @@ final class LocalDemoAuthenticationService: AuthenticationProviding {
                 email: "admin.demo@sxmlivebus.local",
                 roleValue: AppUserRole.admin.rawValue,
                 permissions: ["admin:local-demo"],
+                accountStatus: .active,
+                assignedDriverID: nil,
+                assignedVehicleIDs: [],
+                issuedAt: issuedAt,
+                expiresAt: expiresAt
+            ),
+            "operations.demo@sxmlivebus.local": AuthenticationClaims(
+                userID: "demo-operations",
+                displayName: "Demo Operations",
+                email: "operations.demo@sxmlivebus.local",
+                roleValue: AppUserRole.operations.rawValue,
+                permissions: ["operations:manage"],
                 accountStatus: .active,
                 assignedDriverID: nil,
                 assignedVehicleIDs: [],

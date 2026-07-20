@@ -3,7 +3,11 @@ import Foundation
 struct LoginRequestDTO: Encodable, Equatable {
     let email: String
     let password: String
+    let deviceName: String?
+    enum CodingKeys: String, CodingKey { case email, password; case deviceName = "device_name" }
 }
+
+struct LogoutRequestDTO: Encodable { let refreshToken: String?; enum CodingKeys: String, CodingKey { case refreshToken = "refresh_token" } }
 
 struct LoginResponseDTO: Decodable, Equatable {
     let accessToken: String?

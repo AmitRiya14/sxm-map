@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.dependencies import AppSettings, DatabaseSession, bearer_token
 from app.schemas.driver import (
@@ -7,6 +7,7 @@ from app.schemas.driver import (
     DriverLocationUploadResponseDTO,
     DriverOperationalStatusUpdateRequestDTO,
     DriverRouteDTO,
+    DriverTripHistoryResponseDTO,
     DriverTripDTO,
     DriverVehicleDTO,
     EndDriverTripRequestDTO,
@@ -34,6 +35,14 @@ def routes(driver_service: DriverService = Depends(service)) -> list[DriverRoute
 @router.get("/active-trip", response_model=ActiveDriverTripResponseDTO)
 def active_trip(driver_service: DriverService = Depends(service)) -> ActiveDriverTripResponseDTO:
     return ActiveDriverTripResponseDTO(trip=driver_service.active_trip())
+
+
+@router.get("/trips/history", response_model=DriverTripHistoryResponseDTO)
+def trip_history(
+    limit: int = Query(default=20, ge=1, le=100),
+    driver_service: DriverService = Depends(service),
+) -> DriverTripHistoryResponseDTO:
+    return driver_service.trip_history(limit=limit)
 
 
 @router.post("/trips/start", response_model=DriverTripDTO)

@@ -87,6 +87,16 @@ docker compose run --rm api alembic revision --autogenerate -m "message"
 - `POST /api/v1/auth/refresh`
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/auth/me`
+- `POST /api/v1/auth/password-reset/request`
+- `POST /api/v1/auth/password-reset/confirm`
+
+## Driver Approval and Password Recovery
+
+Admins can create pending Driver accounts and approve, disable, reactivate, and assign vehicles through `/api/v1/admin/drivers`. New Driver accounts have a random unusable initial password; after approval, the Driver uses **Forgot password** to securely choose their first password.
+
+Password recovery stores only a SHA-256 hash of each short-lived, single-use reset token. A successful reset revokes all active refresh tokens. Responses do not reveal whether an email address exists.
+
+Development uses `PASSWORD_RESET_DELIVERY_PROVIDER=local_capture`. The reset URL is captured in the API log and never used in staging or production. To connect SES, Postmark, SendGrid, Resend, or another provider, implement the `PasswordResetDelivery` protocol in `app/services/password_reset_delivery.py` and select the adapter with `PASSWORD_RESET_DELIVERY_PROVIDER`. The provider receives only a `PasswordResetMessage` containing recipient, display name, reset URL, and expiration.
 
 The JSON contract intentionally matches the iOS `AuthenticationDTOs.swift` nested `user.claims` shape.
 

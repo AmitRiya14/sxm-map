@@ -176,7 +176,7 @@ struct BusRouteLayerManager {
         }
         
         let selectedRouteCasingLayer = MLNLineStyleLayer(identifier: selectedRouteCasingLayerIdentifier, source: source)
-        selectedRouteCasingLayer.lineColor = NSExpression(forConstantValue: UIColor.black)
+        selectedRouteCasingLayer.lineColor = NSExpression(forConstantValue: UIColor.white)
         selectedRouteCasingLayer.lineOpacity = NSExpression(forConstantValue: 0.0)
         selectedRouteCasingLayer.lineWidth = zoomInterpolatedExpression(stops: selectedRouteCasingWidthZoomStops)
         
@@ -216,7 +216,7 @@ struct BusRouteLayerManager {
         let selectedRouteLayer = MLNLineStyleLayer(identifier: selectedRouteLineLayerIdentifier, source: source)
         // The base route layer and selected-route layer use the same geometry, so they
         // can look like separate overlapping lines when both are visible.
-        selectedRouteLayer.lineColor = NSExpression(forConstantValue: UIColor.systemYellow)
+        selectedRouteLayer.lineColor = NSExpression(forConstantValue: UIColor.systemBlue)
         selectedRouteLayer.lineOpacity = NSExpression(forConstantValue: 0.0)
         selectedRouteLayer.lineWidth = zoomInterpolatedExpression(stops: selectedRouteWidthZoomStops)
         

@@ -11,6 +11,7 @@ DEV_USERS = [
     ("passenger.dev@sxmlivebus.local", "Development Passenger", UserRole.passenger, None, ""),
     ("driver.dev@sxmlivebus.local", "Development Driver", UserRole.driver, "dev-driver-1", "bus-204"),
     ("admin.dev@sxmlivebus.local", "Development Admin", UserRole.admin, None, ""),
+    ("operations.dev@sxmlivebus.local", "Development Operations", UserRole.operations, None, ""),
     ("disabled.dev@sxmlivebus.local", "Disabled User", UserRole.passenger, None, ""),
 ]
 

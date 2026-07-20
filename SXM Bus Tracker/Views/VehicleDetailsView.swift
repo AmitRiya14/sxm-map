@@ -4,6 +4,8 @@ struct VehicleDetailsView: View {
     let vehicle: LiveVehicle
     let destinationPickupPoint: PickupPoint?
     let selectedRouteID: String?
+    let isFollowing: Bool
+    let onFollowChanged: (Bool) -> Void
     
     private var etaResult: VehicleETAResult? {
         VehicleETAService.etaResult(
@@ -16,6 +18,13 @@ struct VehicleDetailsView: View {
     var body: some View {
         NavigationView {
             List {
+                Section {
+                    Button { onFollowChanged(!isFollowing) } label: {
+                        Label(isFollowing ? "Stop Following Bus" : "Follow Bus on Map", systemImage: isFollowing ? "location.slash" : "location.viewfinder")
+                    }
+                    Text(isFollowing ? "The map will stay centered as this bus updates." : "Follow keeps this bus centered until you turn it off.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section {
                     detailRow(title: "Vehicle", value: vehicle.publicVehicleCode)
                     detailRow(title: "Route ID", value: vehicle.routeID)
