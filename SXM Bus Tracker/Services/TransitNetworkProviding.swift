@@ -37,9 +37,9 @@ struct BundledTransitNetworkService: TransitNetworkProviding {
         let destinations = DestinationCatalog.current.availableDestinations
         let groups = Dictionary(grouping: routes, by: \.routeGroupID).compactMap { identifier, groupedRoutes -> RouteGroup? in
             guard let first = groupedRoutes.first, let origin = first.originDestinationID, let destination = first.terminalDestinationID else { return nil }
-            return RouteGroup(id: identifier, displayName: first.displayName, originDestinationID: origin, destinationDestinationID: destination, isActive: true, demoNote: "Bundled demo data")
+            return RouteGroup(id: identifier, displayName: first.displayName, originDestinationID: origin, destinationDestinationID: destination, isActive: true, demoNote: "Provisional community-mapped route")
         }
         let now = Date()
-        return TransitNetwork(schemaVersion: 1, dataVersion: "bundled-demo-v1", generatedAt: now, lastUpdatedAt: now, isDemoOnly: true, destinations: destinations, routeGroups: groups, routes: routes, routeGeometries: geometries, pickupPoints: pickups, transfers: TransferCatalog.loadBundledTransfers().filter(\.isActive))
+        return TransitNetwork(schemaVersion: 1, dataVersion: "community-provisional-v1", generatedAt: now, lastUpdatedAt: now, isDemoOnly: false, destinations: destinations, routeGroups: groups, routes: routes, routeGeometries: geometries, pickupPoints: pickups, transfers: [])
     }
 }

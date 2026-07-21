@@ -31,7 +31,6 @@ struct RouteSelectionSheet: View {
                         }
                     }
                 }
-                
                 ForEach(groupedRoutes, id: \.groupID) { group in
                     Section(group.routes.first?.displayName ?? group.groupID) {
                         ForEach(group.routes) { route in
@@ -61,6 +60,11 @@ struct RouteSelectionSheet: View {
                         Text(route.directionDisplayName)
                             .font(.subheadline)
                             .foregroundColor(.secondary)
+                        if route.isProvisional {
+                            Text("Provisional community-mapped route")
+                                .font(.caption)
+                                .foregroundStyle(.purple)
+                        }
                     }
                     
                     Spacer()

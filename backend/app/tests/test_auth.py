@@ -539,27 +539,27 @@ def test_disabled_user_cannot_read_network(network_client: TestClient, db_sessio
 def test_seeded_network_relationships_and_ios_contract(network_client: TestClient) -> None:
     body = network_client.get("/api/v1/network", headers=login_header(network_client, "passenger.dev@sxmlivebus.local")).json()
     assert set(body) == {"schema_version", "data_version", "generated_at", "last_updated_at", "demo_only", "destinations", "route_groups", "routes", "route_geometries", "pickup_points", "transfers"}
-    assert len(body["routes"]) == 4
-    assert {item["direction"] for item in body["routes"]} == {"westbound", "eastbound", "northbound", "southbound"}
+    assert body["demo_only"] is False
+    assert len(body["routes"]) == 1
+    assert {item["direction"] for item in body["routes"]} == {"outbound"}
     route_ids = {item["id"] for item in body["routes"]}
     pickup_ids = {item["id"] for item in body["pickup_points"]}
-    assert all(item["reverse_route_id"] in route_ids for item in body["routes"])
+    assert all(item["reverse_route_id"] is None for item in body["routes"])
     assert all(len(item["coordinates"]) >= 2 for item in body["route_geometries"])
     assert all(set(item["route_ids"]).issubset(route_ids) for item in body["pickup_points"])
     assert {"side_of_road", "boarding_landmark", "boarding_instructions", "safety_note"}.issubset(body["pickup_points"][0])
-    simpson = next(item for item in body["pickup_points"] if item["id"] == "demo-westbound-pickup-simpson-bay")
-    assert simpson["side_of_road"] == "lagoon_side"
-    assert simpson["boarding_landmark"] == "beside the lagoon road area"
-    assert "lagoon side" in simpson["boarding_instructions"]
-    assert simpson["safety_note"] == "Do not wait across the road from the pickup area."
+    assert len(body["pickup_points"]) == 8
+    assert all(item["side_of_road"] == "unknown" for item in body["pickup_points"])
+    assert all(not item["is_official_stop"] for item in body["pickup_points"])
     assert all(item["from_route_id"] in route_ids and item["to_route_id"] in route_ids for item in body["transfers"])
     assert all(item["arrival_pickup_point_id"] in pickup_ids and item["departure_pickup_point_id"] in pickup_ids for item in body["transfers"])
     assert all(item["is_active"] for item in body["routes"] + body["pickup_points"] + body["transfers"])
+    assert body["transfers"] == []
 
 
 def test_route_detail_geometry_pickups_and_lists(network_client: TestClient) -> None:
     headers = login_header(network_client, "passenger.dev@sxmlivebus.local")
-    route_id = "demo-philipsburg-maho-westbound"
+    route_id = "provisional-philipsburg-maho-outbound"
     assert network_client.get("/api/v1/destinations", headers=headers).status_code == 200
     assert network_client.get("/api/v1/routes", headers=headers).status_code == 200
     assert network_client.get(f"/api/v1/routes/{route_id}", headers=headers).status_code == 200
@@ -569,19 +569,33 @@ def test_route_detail_geometry_pickups_and_lists(network_client: TestClient) -> 
     assert network_client.get("/api/v1/transfers", headers=headers).status_code == 200
 
 
+def test_network_allows_active_route_without_reverse_route(
+    network_client: TestClient,
+    db_session: Session,
+) -> None:
+    response = network_client.get(
+        "/api/v1/network",
+        headers=login_header(network_client, "passenger.dev@sxmlivebus.local"),
+    )
+    assert response.status_code == 200
+    route = next(item for item in response.json()["routes"] if item["id"] == "provisional-philipsburg-maho-outbound")
+    assert route["reverse_route_id"] is None
+    assert route["loops"] is False
+
+
 def test_inactive_network_data_excluded(network_client: TestClient, db_session: Session) -> None:
-    db_session.get(Route, "demo-philipsburg-maho-westbound").is_active = False
+    db_session.get(Route, "provisional-philipsburg-maho-outbound").is_active = False
     db_session.commit()
     body = network_client.get("/api/v1/routes", headers=login_header(network_client, "passenger.dev@sxmlivebus.local")).json()
-    assert "demo-philipsburg-maho-westbound" not in {item["id"] for item in body}
+    assert "provisional-philipsburg-maho-outbound" not in {item["id"] for item in body}
 
 
 def test_repeated_test_seed_does_not_duplicate(db_session: Session) -> None:
     seed_test_network(db_session)
     seed_test_network(db_session)
-    assert len(db_session.scalars(select(Route)).all()) == 4
-    assert len(db_session.scalars(select(PickupPoint)).all()) == 14
-    assert len(db_session.scalars(select(RouteTransfer)).all()) == 2
+    assert len(db_session.scalars(select(Route)).all()) == 1
+    assert len(db_session.scalars(select(PickupPoint)).all()) == 8
+    assert len(db_session.scalars(select(RouteTransfer)).all()) == 0
 
 
 def test_driver_can_list_assigned_vehicles(driver_client: TestClient) -> None:
@@ -627,7 +641,7 @@ def test_missing_unauthorized_and_inactive_vehicle_rejected(driver_client: TestC
 def test_invalid_and_inactive_route_rejected(driver_client: TestClient, db_session: Session) -> None:
     headers = login_header(driver_client, "driver.dev@sxmlivebus.local")
     assert start_trip(driver_client, headers, route_id="missing-route").status_code == 400
-    db_session.get(Route, "demo-philipsburg-maho-westbound").is_active = False
+    db_session.get(Route, "provisional-philipsburg-maho-outbound").is_active = False
     db_session.commit()
     assert start_trip(driver_client, headers).status_code == 400
 
@@ -711,7 +725,7 @@ def test_live_vehicles_returns_active_vehicle_with_latest_location(driver_client
     assert vehicle["vehicle_id"] == "bus-204"
     assert vehicle["vehicle_code"] == "BUS 204"
     assert vehicle["display_name"] == "BUS 204"
-    assert vehicle["route_id"] == "demo-philipsburg-maho-westbound"
+    assert vehicle["route_id"] == "provisional-philipsburg-maho-outbound"
     assert vehicle["latitude"] == 18.04
     assert vehicle["longitude"] == -63.08
     assert vehicle["trip_id"] == trip_id
@@ -789,7 +803,7 @@ def test_live_vehicles_deduplicates_same_vehicle(driver_client: TestClient, db_s
     duplicate_trip = DriverTrip(
         driver_user_id=driver.id,
         vehicle_id="bus-204",
-        route_id="demo-philipsburg-maho-westbound",
+        route_id="provisional-philipsburg-maho-outbound",
         status=DriverTripStatus.active,
         started_at=datetime.now(timezone.utc),
     )
@@ -799,7 +813,7 @@ def test_live_vehicles_deduplicates_same_vehicle(driver_client: TestClient, db_s
         VehicleLocation(
             trip_id=duplicate_trip.id,
             vehicle_id="bus-204",
-            route_id="demo-philipsburg-maho-westbound",
+            route_id="provisional-philipsburg-maho-outbound",
             client_event_id="manual-duplicate",
             latitude=18.05,
             longitude=-63.09,
@@ -963,7 +977,7 @@ def test_stale_only_admin_action_refuses_healthy_trip(driver_client: TestClient)
 
 
 def test_passenger_service_alerts_returns_active_current_alerts(driver_client: TestClient, db_session: Session) -> None:
-    alert = service_alert(route_ids=["demo-philipsburg-maho-westbound"])
+    alert = service_alert(route_ids=["provisional-philipsburg-maho-outbound"])
     db_session.add(alert)
     db_session.commit()
 
@@ -988,11 +1002,11 @@ def test_service_alerts_exclude_inactive_and_expired(driver_client: TestClient, 
 
 
 def test_service_alert_route_filtering(driver_client: TestClient, db_session: Session) -> None:
-    db_session.add(service_alert(route_ids=["demo-philipsburg-maho-westbound"]))
+    db_session.add(service_alert(route_ids=["provisional-philipsburg-maho-outbound"]))
     db_session.commit()
 
-    matching = driver_client.get("/api/v1/service-alerts?route_id=demo-philipsburg-maho-westbound")
-    nonmatching = driver_client.get("/api/v1/service-alerts?route_id=demo-maho-philipsburg-eastbound")
+    matching = driver_client.get("/api/v1/service-alerts?route_id=provisional-philipsburg-maho-outbound")
+    nonmatching = driver_client.get("/api/v1/service-alerts?route_id=nonexistent-route")
 
     assert len(matching.json()["alerts"]) == 1
     assert nonmatching.json()["alerts"] == []
@@ -1004,7 +1018,7 @@ def test_admin_can_create_and_edit_service_alert(driver_client: TestClient) -> N
         "title": "Route advisory",
         "message": "Expect short delays.",
         "severity": "warning",
-        "affected_route_ids": ["demo-philipsburg-maho-westbound"],
+        "affected_route_ids": ["provisional-philipsburg-maho-outbound"],
         "affected_route_group_ids": [],
         "starts_at": datetime.now(timezone.utc).isoformat(),
         "ends_at": None,
@@ -1186,7 +1200,7 @@ def test_valid_unauthenticated_passenger_report_and_admin_review(driver_client: 
     payload = {
         "category": "missing_bus",
         "description": "The listed bus never arrived.",
-        "route_id": "demo-philipsburg-maho-westbound",
+        "route_id": "provisional-philipsburg-maho-outbound",
         "source": "active_journey",
         "app_environment": "localDevelopment",
     }
@@ -1542,7 +1556,7 @@ def start_trip(
     client: TestClient,
     headers: dict[str, str],
     vehicle_id: str = "bus-204",
-    route_id: str = "demo-philipsburg-maho-westbound",
+    route_id: str = "provisional-philipsburg-maho-outbound",
 ):
     return client.post("/api/v1/driver/trips/start", headers=headers, json={"vehicle_id": vehicle_id, "route_id": route_id})
 
@@ -1614,15 +1628,13 @@ def seed_test_network(db: Session) -> None:
         ("philipsburg", "Philipsburg", 18.0262, -63.0458), ("maho", "Maho", 18.0391, -63.1267),
         ("simpson-bay", "Simpson Bay", 18.0360, -63.0784), ("cole-bay", "Cole Bay", 18.0319, -63.0661),
         ("dutch-quarter", "Dutch Quarter", 18.0442, -63.0485),
+        ("mullet-bay-provisional", "Maho / Mullet Bay route endpoint — Provisional", 18.048757, -63.12888),
     ]
     for identifier, name, latitude, longitude in destination_values:
         if db.get(Destination, identifier) is None:
             db.add(Destination(id=identifier, name=name, aliases=[], latitude=latitude, longitude=longitude, is_active=True, demo_note="test demo"))
-    if db.get(RouteGroup, "demo-philipsburg-maho") is None:
-        db.add_all([
-            RouteGroup(id="demo-philipsburg-maho", display_name="Philipsburg - Maho Demo", origin_destination_id="philipsburg", destination_destination_id="maho", is_active=True, demo_note="test demo"),
-            RouteGroup(id="demo-cole-bay-dutch-quarter", display_name="Cole Bay - Dutch Quarter Demo", origin_destination_id="cole-bay", destination_destination_id="dutch-quarter", is_active=True, demo_note="test demo"),
-        ])
+    if db.get(RouteGroup, "provisional-philipsburg-maho") is None:
+        db.add(RouteGroup(id="provisional-philipsburg-maho", display_name="Philipsburg–Maho", origin_destination_id="philipsburg", destination_destination_id="mullet-bay-provisional", is_active=True, demo_note="provisional test fixture"))
     db.flush()
     for feature in routes_data["features"]:
         p = feature["properties"]

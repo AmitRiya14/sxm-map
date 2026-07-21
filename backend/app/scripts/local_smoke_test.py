@@ -12,7 +12,7 @@ DRIVER_EMAIL = os.environ.get("SMOKE_DRIVER_EMAIL", "driver.dev@sxmlivebus.local
 PASSENGER_EMAIL = os.environ.get("SMOKE_PASSENGER_EMAIL", "passenger.dev@sxmlivebus.local")
 ADMIN_EMAIL = os.environ.get("SMOKE_ADMIN_EMAIL", "admin.dev@sxmlivebus.local")
 VEHICLE_ID = os.environ.get("SMOKE_VEHICLE_ID", "bus-204")
-ROUTE_ID = os.environ.get("SMOKE_ROUTE_ID", "demo-philipsburg-maho-westbound")
+ROUTE_ID = os.environ.get("SMOKE_ROUTE_ID", "provisional-philipsburg-maho-outbound")
 
 
 def main() -> None:

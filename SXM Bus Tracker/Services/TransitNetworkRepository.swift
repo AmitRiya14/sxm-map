@@ -52,7 +52,7 @@ actor TransitNetworkRepository {
                 let network = try await bundled.fetchNetwork()
                 return TransitNetworkResult(network: network, source: .bundled, statusMessage: TransitNetworkSource.bundled.displayName)
             } catch {
-                return TransitNetworkResult(network: TransitNetwork(schemaVersion: 1, dataVersion: "unavailable", generatedAt: Date(), lastUpdatedAt: Date(), isDemoOnly: true, destinations: [], routeGroups: [], routes: [], routeGeometries: [:], pickupPoints: [], transfers: []), source: .bundled, statusMessage: "Route data unavailable")
+                return TransitNetworkResult(network: TransitNetwork(schemaVersion: 1, dataVersion: "unavailable", generatedAt: Date(), lastUpdatedAt: Date(), isDemoOnly: false, destinations: [], routeGroups: [], routes: [], routeGeometries: [:], pickupPoints: [], transfers: []), source: .bundled, statusMessage: "Route data unavailable")
             }
         }
     }

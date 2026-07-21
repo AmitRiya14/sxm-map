@@ -1,0 +1,779 @@
+{
+    "routes": [
+        {
+            "id": "demo-cole-bay-dutch-quarter-northbound",
+            "name": "demo-cole-bay-dutch-quarter-northbound",
+            "color": "#1976D2",
+            "loops": false,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "northbound",
+            "is_active": true,
+            "origin_name": "Cole Bay",
+            "display_name": "Cole Bay - Dutch Quarter Demo",
+            "route_group_id": "demo-cole-bay-dutch-quarter",
+            "destination_ids": [
+                "dutch-quarter"
+            ],
+            "destination_name": "Dutch Quarter",
+            "reverse_route_id": "demo-dutch-quarter-cole-bay-southbound",
+            "origin_destination_id": "cole-bay",
+            "destination_destination_id": "dutch-quarter"
+        },
+        {
+            "id": "demo-dutch-quarter-cole-bay-southbound",
+            "name": "demo-dutch-quarter-cole-bay-southbound",
+            "color": "#1976D2",
+            "loops": false,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "southbound",
+            "is_active": true,
+            "origin_name": "Dutch Quarter",
+            "display_name": "Cole Bay - Dutch Quarter Demo",
+            "route_group_id": "demo-cole-bay-dutch-quarter",
+            "destination_ids": [
+                "cole-bay"
+            ],
+            "destination_name": "Cole Bay",
+            "reverse_route_id": "demo-cole-bay-dutch-quarter-northbound",
+            "origin_destination_id": "dutch-quarter",
+            "destination_destination_id": "cole-bay"
+        },
+        {
+            "id": "demo-maho-philipsburg-eastbound",
+            "name": "demo-maho-philipsburg-eastbound",
+            "color": "#E53935",
+            "loops": false,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "eastbound",
+            "is_active": true,
+            "origin_name": "Maho",
+            "display_name": "Philipsburg - Maho Demo",
+            "route_group_id": "demo-philipsburg-maho",
+            "destination_ids": [
+                "simpson-bay",
+                "cole-bay",
+                "philipsburg"
+            ],
+            "destination_name": "Philipsburg",
+            "reverse_route_id": "demo-philipsburg-maho-westbound",
+            "origin_destination_id": "maho",
+            "destination_destination_id": "philipsburg"
+        },
+        {
+            "id": "demo-philipsburg-maho-westbound",
+            "name": "demo-philipsburg-maho-westbound",
+            "color": "#E53935",
+            "loops": false,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "westbound",
+            "is_active": true,
+            "origin_name": "Philipsburg",
+            "display_name": "Philipsburg - Maho Demo",
+            "route_group_id": "demo-philipsburg-maho",
+            "destination_ids": [
+                "cole-bay",
+                "simpson-bay",
+                "maho"
+            ],
+            "destination_name": "Maho",
+            "reverse_route_id": "demo-maho-philipsburg-eastbound",
+            "origin_destination_id": "philipsburg",
+            "destination_destination_id": "maho"
+        }
+    ],
+    "metadata": {
+        "scope": "transit records only",
+        "excludes": [
+            "users",
+            "authentication tokens",
+            "reports",
+            "audit logs",
+            "notifications"
+        ]
+    },
+    "transfers": [
+        {
+            "id": "demo-transfer-dutch-quarter-to-philipsburg-at-cole-bay",
+            "demo_note": "Demo-only reverse transfer record. This does not claim a real Sint Maarten transfer.",
+            "is_active": true,
+            "to_route_id": "demo-maho-philipsburg-eastbound",
+            "instructions": [
+                "Exit at Cole Bay Southbound Transfer Demo Pickup.",
+                "Walk approximately 120 m to Cole Bay Eastbound Demo Pickup.",
+                "Transfer timing is approximate."
+            ],
+            "from_route_id": "demo-dutch-quarter-cole-bay-southbound",
+            "transfer_location_name": "Cole Bay Demo Transfer",
+            "arrival_pickup_point_id": "demo-transfer-cole-bay-southbound-arrival",
+            "transfer_destination_id": "cole-bay",
+            "walking_distance_meters": 120,
+            "minimum_transfer_minutes": 4,
+            "departure_pickup_point_id": "demo-eastbound-pickup-cole-bay"
+        },
+        {
+            "id": "demo-transfer-philipsburg-maho-to-dutch-quarter-at-cole-bay",
+            "demo_note": "Demo-only transfer record. This does not claim a real Sint Maarten transfer.",
+            "is_active": true,
+            "to_route_id": "demo-cole-bay-dutch-quarter-northbound",
+            "instructions": [
+                "Exit at Cole Bay Westbound Demo Pickup.",
+                "Walk approximately 120 m to Cole Bay Northbound Transfer Demo Pickup.",
+                "Transfer timing is approximate."
+            ],
+            "from_route_id": "demo-philipsburg-maho-westbound",
+            "transfer_location_name": "Cole Bay Demo Transfer",
+            "arrival_pickup_point_id": "demo-westbound-pickup-cole-bay",
+            "transfer_destination_id": "cole-bay",
+            "walking_distance_meters": 120,
+            "minimum_transfer_minutes": 4,
+            "departure_pickup_point_id": "demo-transfer-cole-bay-northbound-departure"
+        }
+    ],
+    "created_for": "demo transit network replacement",
+    "destinations": [
+        {
+            "id": "cole-bay",
+            "name": "Cole Bay",
+            "aliases": [
+                "Causeway"
+            ],
+            "latitude": 18.0319,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "longitude": -63.0661,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "dutch-quarter",
+            "name": "Dutch Quarter",
+            "aliases": [
+                "Dutch Quarter Demo"
+            ],
+            "latitude": 18.0442,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "longitude": -63.0485,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "french-quarter",
+            "name": "French Quarter",
+            "aliases": [
+            ],
+            "latitude": null,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": false,
+            "longitude": null,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "maho",
+            "name": "Maho",
+            "aliases": [
+                "Airport"
+            ],
+            "latitude": 18.0391,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "longitude": -63.1267,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "marigot",
+            "name": "Marigot",
+            "aliases": [
+            ],
+            "latitude": null,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": false,
+            "longitude": null,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "philipsburg",
+            "name": "Philipsburg",
+            "aliases": [
+                "Town"
+            ],
+            "latitude": 18.0262,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "longitude": -63.0458,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        },
+        {
+            "id": "simpson-bay",
+            "name": "Simpson Bay",
+            "aliases": [
+                "Lagoon"
+            ],
+            "latitude": 18.036,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "longitude": -63.0784,
+            "created_at": "2026-07-12T19:04:03.194491+00:00",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00"
+        }
+    ],
+    "route_groups": [
+        {
+            "id": "demo-cole-bay-dutch-quarter",
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "display_name": "Cole Bay - Dutch Quarter Demo",
+            "origin_destination_id": "cole-bay",
+            "destination_destination_id": "dutch-quarter"
+        },
+        {
+            "id": "demo-philipsburg-maho",
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "is_active": true,
+            "display_name": "Philipsburg - Maho Demo",
+            "origin_destination_id": "philipsburg",
+            "destination_destination_id": "maho"
+        }
+    ],
+    "pickup_points": [
+        {
+            "id": "demo-eastbound-pickup-cole-bay",
+            "name": "Cole Bay Eastbound Demo Pickup",
+            "landmark": "Causeway approach",
+            "latitude": 18.036,
+            "sequence": 7,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "eastbound",
+            "is_active": true,
+            "longitude": -63.0784,
+            "route_ids": [
+                "demo-maho-philipsburg-eastbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-eastbound-pickup-maho",
+            "name": "Maho Eastbound Demo Pickup",
+            "landmark": "Airport road area",
+            "latitude": 18.0391,
+            "sequence": 5,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "eastbound",
+            "is_active": true,
+            "longitude": -63.1267,
+            "route_ids": [
+                "demo-maho-philipsburg-eastbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-eastbound-pickup-philipsburg",
+            "name": "Philipsburg Eastbound Demo Pickup",
+            "landmark": "Boardwalk area",
+            "latitude": 18.0262,
+            "sequence": 8,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "eastbound",
+            "is_active": true,
+            "longitude": -63.0458,
+            "route_ids": [
+                "demo-maho-philipsburg-eastbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-eastbound-pickup-simpson-bay",
+            "name": "Simpson Bay Eastbound Demo Pickup",
+            "landmark": "Lagoon road area",
+            "latitude": 18.0416,
+            "sequence": 6,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "eastbound",
+            "is_active": true,
+            "longitude": -63.1055,
+            "route_ids": [
+                "demo-maho-philipsburg-eastbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-northbound-pickup-dutch-quarter",
+            "name": "Dutch Quarter Northbound Demo Pickup",
+            "landmark": "Demo destination area",
+            "latitude": 18.0442,
+            "sequence": 11,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "northbound",
+            "is_active": true,
+            "longitude": -63.0485,
+            "route_ids": [
+                "demo-cole-bay-dutch-quarter-northbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-northbound-pickup-middle-region",
+            "name": "Middle Region Northbound Demo Pickup",
+            "landmark": "Demo-only midpoint",
+            "latitude": 18.041,
+            "sequence": 10,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "northbound",
+            "is_active": true,
+            "longitude": -63.0618,
+            "route_ids": [
+                "demo-cole-bay-dutch-quarter-northbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-southbound-pickup-dutch-quarter",
+            "name": "Dutch Quarter Southbound Demo Pickup",
+            "landmark": "Demo origin area",
+            "latitude": 18.0442,
+            "sequence": 12,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "southbound",
+            "is_active": true,
+            "longitude": -63.0485,
+            "route_ids": [
+                "demo-dutch-quarter-cole-bay-southbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-southbound-pickup-middle-region",
+            "name": "Middle Region Southbound Demo Pickup",
+            "landmark": "Demo-only midpoint",
+            "latitude": 18.041,
+            "sequence": 13,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "southbound",
+            "is_active": true,
+            "longitude": -63.0618,
+            "route_ids": [
+                "demo-dutch-quarter-cole-bay-southbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-transfer-cole-bay-northbound-departure",
+            "name": "Cole Bay Northbound Transfer Demo Pickup",
+            "landmark": "Explicit demo transfer departure point",
+            "latitude": 18.0364,
+            "sequence": 9,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "northbound",
+            "is_active": true,
+            "longitude": -63.0777,
+            "route_ids": [
+                "demo-cole-bay-dutch-quarter-northbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-transfer-cole-bay-southbound-arrival",
+            "name": "Cole Bay Southbound Transfer Demo Pickup",
+            "landmark": "Explicit demo transfer arrival point",
+            "latitude": 18.0364,
+            "sequence": 14,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "southbound",
+            "is_active": true,
+            "longitude": -63.0777,
+            "route_ids": [
+                "demo-dutch-quarter-cole-bay-southbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-cole-bay-dutch-quarter"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-westbound-pickup-cole-bay",
+            "name": "Cole Bay Westbound Demo Pickup",
+            "landmark": "Causeway approach",
+            "latitude": 18.036,
+            "sequence": 2,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "westbound",
+            "is_active": true,
+            "longitude": -63.0784,
+            "route_ids": [
+                "demo-philipsburg-maho-westbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-westbound-pickup-maho",
+            "name": "Maho Westbound Demo Pickup",
+            "landmark": "Airport road area",
+            "latitude": 18.0391,
+            "sequence": 4,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "westbound",
+            "is_active": true,
+            "longitude": -63.1267,
+            "route_ids": [
+                "demo-philipsburg-maho-westbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-westbound-pickup-philipsburg",
+            "name": "Philipsburg Demo Pickup",
+            "landmark": "Boardwalk area",
+            "latitude": 18.0262,
+            "sequence": 1,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "westbound",
+            "is_active": true,
+            "longitude": -63.0458,
+            "route_ids": [
+                "demo-philipsburg-maho-westbound"
+            ],
+            "safety_note": null,
+            "side_of_road": "unknown",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": null,
+            "boarding_instructions": null
+        },
+        {
+            "id": "demo-westbound-pickup-simpson-bay",
+            "name": "Simpson Bay Westbound Demo Pickup",
+            "landmark": "Lagoon road area",
+            "latitude": 18.0416,
+            "sequence": 3,
+            "demo_note": "Demo-only network data imported from the bundled iOS resources.",
+            "direction": "westbound",
+            "is_active": true,
+            "longitude": -63.1055,
+            "route_ids": [
+                "demo-philipsburg-maho-westbound"
+            ],
+            "safety_note": "Do not wait across the road from the pickup area.",
+            "side_of_road": "lagoon_side",
+            "is_accessible": false,
+            "destination_id": null,
+            "route_group_ids": [
+                "demo-philipsburg-maho"
+            ],
+            "is_official_stop": false,
+            "boarding_landmark": "beside the lagoon road area",
+            "boarding_instructions": "Wait on the lagoon side of the road near the marked pickup area."
+        }
+    ],
+    "route_geometries": [
+        {
+            "version": "demo-v1",
+            "route_id": "demo-cole-bay-dutch-quarter-northbound",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00",
+            "coordinates": [
+                [
+                    -63.0784,
+                    18.036
+                ],
+                [
+                    -63.0705,
+                    18.0384
+                ],
+                [
+                    -63.0618,
+                    18.041
+                ],
+                [
+                    -63.0548,
+                    18.043
+                ],
+                [
+                    -63.0485,
+                    18.0442
+                ]
+            ]
+        },
+        {
+            "version": "demo-v1",
+            "route_id": "demo-dutch-quarter-cole-bay-southbound",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00",
+            "coordinates": [
+                [
+                    -63.0485,
+                    18.0442
+                ],
+                [
+                    -63.0548,
+                    18.043
+                ],
+                [
+                    -63.0618,
+                    18.041
+                ],
+                [
+                    -63.0705,
+                    18.0384
+                ],
+                [
+                    -63.0784,
+                    18.036
+                ]
+            ]
+        },
+        {
+            "version": "demo-v1",
+            "route_id": "demo-maho-philipsburg-eastbound",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00",
+            "coordinates": [
+                [
+                    -63.1267,
+                    18.0391
+                ],
+                [
+                    -63.1169,
+                    18.0402
+                ],
+                [
+                    -63.1055,
+                    18.0416
+                ],
+                [
+                    -63.0922,
+                    18.0399
+                ],
+                [
+                    -63.0784,
+                    18.036
+                ],
+                [
+                    -63.0661,
+                    18.0319
+                ],
+                [
+                    -63.0548,
+                    18.0276
+                ],
+                [
+                    -63.0458,
+                    18.0262
+                ]
+            ]
+        },
+        {
+            "version": "demo-v1",
+            "route_id": "demo-philipsburg-maho-westbound",
+            "updated_at": "2026-07-12T19:04:03.194491+00:00",
+            "coordinates": [
+                [
+                    -63.0458,
+                    18.0262
+                ],
+                [
+                    -63.0548,
+                    18.0276
+                ],
+                [
+                    -63.0661,
+                    18.0319
+                ],
+                [
+                    -63.0784,
+                    18.036
+                ],
+                [
+                    -63.0922,
+                    18.0399
+                ],
+                [
+                    -63.1055,
+                    18.0416
+                ],
+                [
+                    -63.1169,
+                    18.0402
+                ],
+                [
+                    -63.1267,
+                    18.0391
+                ]
+            ]
+        }
+    ],
+    "database_vehicles": [
+        {
+            "id": "bus-101",
+            "is_active": true,
+            "display_name": "BUS 101",
+            "vehicle_code": "BUS 101"
+        },
+        {
+            "id": "bus-204",
+            "is_active": true,
+            "display_name": "BUS 204",
+            "vehicle_code": "BUS 204"
+        },
+        {
+            "id": "bus-518",
+            "is_active": true,
+            "display_name": "BUS 518",
+            "vehicle_code": "BUS 518"
+        }
+    ],
+    "backup_schema_version": 1,
+    "source_seed_identifiers": [
+        "SXM Bus Tracker/Resources/sxm_bus_routes.geojson",
+        "SXM Bus Tracker/Resources/sxm_pickup_points.geojson",
+        "SXM Bus Tracker/Resources/sxm_route_transfers.json",
+        "backend/app/scripts/seed_demo_network.py"
+    ],
+    "ios_mock_vehicle_assignments": [
+        {
+            "route_id": "demo-philipsburg-maho-westbound",
+            "vehicle_id": "mock-bus-001"
+        },
+        {
+            "route_id": "demo-philipsburg-maho-westbound",
+            "vehicle_id": "mock-bus-002"
+        },
+        {
+            "route_id": "demo-maho-philipsburg-eastbound",
+            "vehicle_id": "mock-bus-003"
+        },
+        {
+            "route_id": "demo-maho-philipsburg-eastbound",
+            "vehicle_id": "mock-bus-004"
+        },
+        {
+            "route_id": "demo-cole-bay-dutch-quarter-northbound",
+            "vehicle_id": "mock-bus-005"
+        },
+        {
+            "route_id": "demo-dutch-quarter-cole-bay-southbound",
+            "vehicle_id": "mock-bus-006"
+        }
+    ],
+    "historical_route_reference_counts": [
+        {
+            "route_id": "demo-cole-bay-dutch-quarter-northbound",
+            "driver_trip_count": 4,
+            "vehicle_location_count": 95
+        },
+        {
+            "route_id": "demo-philipsburg-maho-westbound",
+            "driver_trip_count": 5,
+            "vehicle_location_count": 5
+        }
+    ]
+}

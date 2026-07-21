@@ -4,12 +4,12 @@ import Testing
 @testable import SXM_Bus_Tracker
 
 struct SXM_Bus_TrackerTests {
-    private let westboundRouteID = "demo-philipsburg-maho-westbound"
-    private let eastboundRouteID = "demo-maho-philipsburg-eastbound"
-    private let northboundRouteID = "demo-cole-bay-dutch-quarter-northbound"
-    private let southboundRouteID = "demo-dutch-quarter-cole-bay-southbound"
-    private let routeGroupID = "demo-philipsburg-maho"
-    private let transferRouteGroupID = "demo-cole-bay-dutch-quarter"
+    private let westboundRouteID = "test-philipsburg-maho-outbound"
+    private let eastboundRouteID = "test-maho-philipsburg-inbound"
+    private let northboundRouteID = "test-cole-bay-dutch-quarter-outbound"
+    private let southboundRouteID = "test-dutch-quarter-cole-bay-inbound"
+    private let routeGroupID = "test-philipsburg-maho"
+    private let transferRouteGroupID = "test-cole-bay-dutch-quarter"
     private let driverDecoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -39,6 +39,27 @@ struct SXM_Bus_TrackerTests {
             CLLocationCoordinate2D(latitude: 18.0430, longitude: -63.0548),
             CLLocationCoordinate2D(latitude: 18.0442, longitude: -63.0485)
         ]
+    }
+
+    @Test func bundledNetworkContainsOnlyApprovedProvisionalDirection() throws {
+        let routes = RouteDataLoader.loadBundledRoutes()
+        let route = try #require(routes.first)
+        let geometries = RouteGeometry.loadBundledGeometries()
+
+        #expect(routes.count == 1)
+        #expect(route.routeID == BusRoute.provisionalRouteID)
+        #expect(route.direction == "outbound")
+        #expect(route.reverseRouteID == nil)
+        #expect(route.isProvisional)
+        #expect(geometries[route.routeID]?.coordinates.count == 318)
+    }
+
+    @Test func bundledNetworkContainsEightNonOfficialBoardingAreas() {
+        let pickupPoints = RouteDataLoader.loadBundledPickupPoints()
+
+        #expect(pickupPoints.count == 8)
+        #expect(pickupPoints.allSatisfy { $0.routeIDs == [BusRoute.provisionalRouteID] })
+        #expect(pickupPoints.allSatisfy { !$0.isOfficialStop })
     }
 
     @Test func projectsCoordinateOntoRouteSegment() throws {
@@ -439,10 +460,52 @@ struct SXM_Bus_TrackerTests {
         viewModel.beginWalkingStartAdjustment()
         viewModel.moveWalkingStartDraft(to: CLLocationCoordinate2D(latitude: 18.03010, longitude: -63.06690))
         viewModel.confirmWalkingStartAdjustment()
+        let staleSearchResult = PlaceSearchResult(
+            id: "stale-philipsburg",
+            name: "Philipsburg",
+            subtitle: nil,
+            latitude: 18.0262,
+            longitude: -63.0458,
+            category: "Destination",
+            phoneNumber: nil,
+            websiteURL: nil,
+            distanceMetres: nil,
+            source: .verifiedDestination
+        )
+        viewModel.placeSearchResults = [staleSearchResult]
+        viewModel.selectedPlaceSearchResult = staleSearchResult
         viewModel.cancelActivePassengerJourney()
 
         #expect(viewModel.walkingRouteOriginCoordinate == nil)
         #expect(viewModel.isAdjustingWalkingStart == false)
+        #expect(viewModel.placeSearchResults.isEmpty)
+        #expect(viewModel.selectedPlaceSearchResult == nil)
+        #expect(viewModel.walkingRouteFromBusToDestination == nil)
+    }
+
+    @MainActor
+    @Test func selectingVerifiedDestinationClearsSearchMarkers() throws {
+        let viewModel = MapViewModel()
+        let destination = try #require(viewModel.destinationCatalog.destination(matching: "Philipsburg"))
+        let result = PlaceSearchResult(
+            id: "destination:philipsburg",
+            name: "Philipsburg",
+            subtitle: nil,
+            latitude: 18.0262,
+            longitude: -63.0458,
+            category: "Verified destination",
+            phoneNumber: nil,
+            websiteURL: nil,
+            distanceMetres: nil,
+            source: .verifiedDestination
+        )
+        viewModel.placeSearchResults = [result]
+        viewModel.selectedPlaceSearchResult = result
+
+        viewModel.selectDestination(destination)
+
+        #expect(viewModel.placeSearchResults.isEmpty)
+        #expect(viewModel.selectedPlaceSearchResult == nil)
     }
 
     @MainActor
@@ -477,7 +540,7 @@ struct SXM_Bus_TrackerTests {
             {"id":"b","name":"B","aliases":[],"latitude":18.1,"longitude":-63.1,"supported_route_group_ids":["g"],"is_active":true,"demo_note":null}
           ],
           "route_groups": [{"id":"g","display_name":"A - B","origin_destination_id":"a","destination_destination_id":"b","is_active":true,"demo_note":null}],
-          "routes": [{"id":"r","route_group_id":"g","name":"R","display_name":"Route R","origin_name":"A","destination_name":"B","direction":"westbound","reverse_route_id":"r","origin_destination_id":"a","destination_destination_id":"b","destination_ids":["b"],"color":"#000000","loops":true,"is_active":true,"demo_note":null}],
+          "routes": [{"id":"r","route_group_id":"g","name":"R","display_name":"Route R","origin_name":"A","destination_name":"B","direction":"westbound","reverse_route_id":null,"origin_destination_id":"a","destination_destination_id":"b","destination_ids":["b"],"color":"#000000","loops":true,"is_active":true,"demo_note":null}],
           "route_geometries": [{"route_id":"r","coordinates":[[-63.0,18.0],[-63.1,18.1]],"version":"v1","updated_at":"2026-07-14T12:00:00Z"}],
           "pickup_points": [{
             "id":"p",
@@ -508,10 +571,63 @@ struct SXM_Bus_TrackerTests {
         let network = try TransitNetworkDTOMapper().map(dto)
         let pickupPoint = try #require(network.pickupPoints.first)
 
+        #expect(network.routes.first?.reverseRouteID == nil)
         #expect(pickupPoint.sideOfRoad == .lagoonSide)
         #expect(pickupPoint.boardingLandmark == "beside the pharmacy entrance")
         #expect(pickupPoint.boardingInstructions == "Wait on the lagoon side of Airport Road.")
         #expect(pickupPoint.safetyNote == "Do not wait across the road.")
+    }
+
+    @Test func provisionalRouteWithoutPickupIsExcludedFromRecommendations() {
+        let route = BusRoute(
+            id: BusRoute.provisionalRouteID,
+            routeID: BusRoute.provisionalRouteID,
+            routeGroupID: "provisional-philipsburg-maho",
+            name: "philipsburg-to-maho-provisional",
+            displayName: "Philipsburg to Maho — Provisional",
+            originName: "Philipsburg",
+            destinationName: "Maho / Mullet Bay",
+            originDestinationID: "philipsburg",
+            terminalDestinationID: "mullet-bay-provisional",
+            colorHex: "#8E44AD",
+            direction: "outbound",
+            isActive: true,
+            loops: false,
+            reverseRouteID: nil,
+            destinationIDs: []
+        )
+        let geometry = RouteGeometry(
+            routeID: route.routeID,
+            coordinates: [
+                CLLocationCoordinate2D(latitude: 18.024808, longitude: -63.045215),
+                CLLocationCoordinate2D(latitude: 18.048757, longitude: -63.12888)
+            ],
+            direction: "outbound",
+            loops: false
+        )
+        let destination = Destination(
+            id: "mullet-bay-provisional",
+            displayName: "Mullet Bay route endpoint (Provisional)",
+            aliases: ["Maho"],
+            coordinate: CLLocationCoordinate2D(latitude: 18.048757, longitude: -63.12888),
+            supportedRouteGroupIDs: [route.routeGroupID],
+            description: "Provisional community-mapped route.",
+            isAvailable: true,
+            unavailableReason: nil
+        )
+        let service = RouteRecommendationService(routeGeometries: [route.routeID: geometry])
+
+        let response = service.recommendations(
+            for: destination,
+            passengerLocation: CLLocation(latitude: 18.024808, longitude: -63.045215),
+            availableRoutes: [route],
+            pickupPoints: [],
+            liveVehicles: []
+        )
+
+        #expect(response.recommendations.isEmpty)
+        #expect(route.reverseRouteID == nil)
+        #expect(route.loops == false)
     }
 
     @Test func journeyInstructionsIncludeWalkingPickupBoardingAndDestinationSteps() throws {
@@ -634,7 +750,7 @@ struct SXM_Bus_TrackerTests {
         )
 
         #expect(response.recommendations.isEmpty)
-        #expect(response.emptyStateMessage == "No supported route is available with the current demo data.")
+        #expect(response.emptyStateMessage == "No supported route is available in the required travel direction.")
     }
 
     @Test func noTransferRecommendationWhenTransferCatalogIsEmpty() {
@@ -644,7 +760,7 @@ struct SXM_Bus_TrackerTests {
         )
 
         #expect(response.recommendations.isEmpty)
-        #expect(response.emptyStateMessage == "No supported route is available with the current demo data.")
+        #expect(response.emptyStateMessage == "No supported route is available in the required travel direction.")
     }
 
     @Test func directRouteRemainsPreferredOverTransferJourney() throws {
@@ -940,16 +1056,14 @@ struct SXM_Bus_TrackerTests {
         #expect(recommendation.legs.map(\.routeID) == [southboundRouteID, eastboundRouteID])
     }
 
-    @Test @MainActor func mockVehiclesRemainAssociatedWithDirectionSpecificRoutes() {
+    @Test @MainActor func mockVehiclesRemainAssociatedWithProvisionalRoute() {
         let service = MockLiveVehicleService()
-        service.startUpdates(for: [westboundRouteID, northboundRouteID])
+        service.startUpdates(for: [BusRoute.provisionalRouteID])
 
         let routeIDs = Set(service.vehicles.map(\.routeID))
 
-        #expect(routeIDs.contains(westboundRouteID))
-        #expect(routeIDs.contains(northboundRouteID))
-        #expect(!routeIDs.contains(eastboundRouteID))
-        #expect(!routeIDs.contains(southboundRouteID))
+        #expect(routeIDs == [BusRoute.provisionalRouteID])
+        #expect(service.vehicles.count == 2)
     }
 
     @Test @MainActor func reverseDirectionSelectionUsesReverseRouteIDAndClearsActiveTrip() throws {
@@ -1762,14 +1876,14 @@ struct SXM_Bus_TrackerTests {
             pickupPoints: pickupPoints,
             transfers: [validTransfer()],
             drivers: [DriverProfile(id: "driver", displayName: "Driver")],
-            demoVehicles: [DriverViewModel.defaultVehicles[0]]
+            availableVehicles: [DriverViewModel.defaultVehicles[0]]
         )
 
-        #expect(viewModel.totalDemoRoutes == 2)
+        #expect(viewModel.totalRoutes == 2)
         #expect(viewModel.activeDirectionSpecificRoutes == 2)
-        #expect(viewModel.demoPickupPoints == pickupPoints.count)
+        #expect(viewModel.boardingAreas == pickupPoints.count)
         #expect(viewModel.activeMockVehicles == 1)
-        #expect(viewModel.demoDrivers == 1)
+        #expect(viewModel.availableDrivers == 1)
     }
 
     @Test func adminSummaryDTODecodesOperationsPayload() throws {

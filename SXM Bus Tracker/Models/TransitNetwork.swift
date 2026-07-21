@@ -32,7 +32,7 @@ enum TransitNetworkSource: String, Codable {
         switch self {
         case .remote: return "Updated route data"
         case .cached: return "Cached route data"
-        case .bundled: return "Built-in demo data"
+        case .bundled: return "Built-in route data"
         }
     }
 }

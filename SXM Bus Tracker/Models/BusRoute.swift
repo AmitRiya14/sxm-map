@@ -1,6 +1,7 @@
 import Foundation
 
 struct BusRoute: Identifiable, Equatable {
+    static let provisionalRouteID = "provisional-philipsburg-maho-outbound"
     let id: String
     let routeID: String
     let routeGroupID: String
@@ -16,6 +17,10 @@ struct BusRoute: Identifiable, Equatable {
     let loops: Bool
     let reverseRouteID: String?
     let destinationIDs: [String]
+
+    var isProvisional: Bool {
+        routeID == Self.provisionalRouteID
+    }
     
     var directionDisplayName: String {
         guard !originName.isEmpty, !destinationName.isEmpty else {

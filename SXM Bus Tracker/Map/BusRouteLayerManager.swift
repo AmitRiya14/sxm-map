@@ -9,6 +9,7 @@ struct BusRouteLayerManager {
     private static let selectedRouteCasingLayerIdentifier = "sxm-selected-route-casing"
     private static let selectedRouteLineLayerIdentifier = "sxm-selected-route-line"
     private static let futureRouteLineLayerIdentifier = "sxm-future-route-line"
+    private static let provisionalRouteLineLayerIdentifier = "sxm-provisional-route-line"
     private static let routeResourceName = "sxm_bus_routes"
     private static let routeResourceExtension = "geojson"
     
@@ -36,7 +37,7 @@ struct BusRouteLayerManager {
         15: 18
     ]
     
-    static func addDemonstrationRouteIfNeeded(to style: MLNStyle) {
+    static func addRouteLayersIfNeeded(to style: MLNStyle) {
         guard let routeSource = routeSourceIfNeeded(for: style) else {
             return
         }
@@ -44,6 +45,7 @@ struct BusRouteLayerManager {
         addRouteCasingLayerIfNeeded(to: style, source: routeSource)
         addRouteLineLayerIfNeeded(to: style, source: routeSource)
         addFutureRouteLineLayerIfNeeded(to: style, source: routeSource)
+        addProvisionalRouteLineLayerIfNeeded(to: style, source: routeSource)
         addSelectedRouteCasingLayerIfNeeded(to: style, source: routeSource)
         addSelectedRouteLineLayerIfNeeded(to: style, source: routeSource)
     }
@@ -58,7 +60,7 @@ struct BusRouteLayerManager {
             guard let geometry = geometries[route.routeID], geometry.coordinates.count >= 2 else { return nil }
             return [
                 "type": "Feature",
-                "properties": ["route_id": route.routeID, "route_group_id": route.routeGroupID, "direction": route.direction, "color": route.colorHex, "active": route.isActive],
+                "properties": ["route_id": route.routeID, "route_group_id": route.routeGroupID, "direction": route.direction, "color": route.colorHex, "active": route.isActive, "provisional_preview": route.isProvisional],
                 "geometry": ["type": "LineString", "coordinates": geometry.coordinates.map { [$0.longitude, $0.latitude] }]
             ]
         }
@@ -82,6 +84,12 @@ struct BusRouteLayerManager {
             routeLayer.lineOpacity = NSExpression(forConstantValue: baseRouteOpacity)
             routeLayer.lineWidth = zoomInterpolatedExpression(stops: routeWidthZoomStops)
         }
+
+        if let provisionalLayer = style.layer(withIdentifier: provisionalRouteLineLayerIdentifier) as? MLNLineStyleLayer {
+            let isSelected = activeRouteID == BusRoute.provisionalRouteID
+            provisionalLayer.predicate = NSPredicate(format: "route_id == %@", BusRoute.provisionalRouteID)
+            provisionalLayer.lineOpacity = NSExpression(forConstantValue: isSelected ? 0.8 : 0.0)
+        }
         
         let futureRouteIDs = cleanRouteIDs.filter { $0 != activeRouteID }
         if let futureRouteLayer = style.layer(withIdentifier: futureRouteLineLayerIdentifier) as? MLNLineStyleLayer {
@@ -89,12 +97,12 @@ struct BusRouteLayerManager {
             futureRouteLayer.lineOpacity = NSExpression(forConstantValue: futureRouteIDs.isEmpty ? 0.0 : 0.65)
         }
         
-        if let activeRouteID, !activeRouteID.isEmpty {
+        if let activeRouteID, !activeRouteID.isEmpty, activeRouteID != BusRoute.provisionalRouteID {
             let selectedRoutePredicate = NSPredicate(format: "route_id == %@", activeRouteID)
             updateSelectedRouteLayers(on: style, predicate: selectedRoutePredicate, opacity: selectedRouteOpacity)
             AppLogger.debug("Highlighting active route: \(activeRouteID), selected routes: \(cleanRouteIDs.joined(separator: ","))", category: .route)
         } else {
-            updateSelectedRouteLayers(on: style, predicate: nil, opacity: selectedRouteOpacity)
+            updateSelectedRouteLayers(on: style, predicate: nil, opacity: 0.0)
             AppLogger.debug("Route highlight cleared", category: .route)
         }
     }
@@ -139,6 +147,7 @@ struct BusRouteLayerManager {
         casingLayer.lineColor = NSExpression(forConstantValue: UIColor.darkGray)
         casingLayer.lineOpacity = NSExpression(forConstantValue: 0.9)
         casingLayer.lineWidth = zoomInterpolatedExpression(stops: casingWidthZoomStops)
+        casingLayer.predicate = NSPredicate(format: "provisional_preview != YES")
         
         if let routeLayer = style.layer(withIdentifier: routeLayerIdentifier) {
             style.insertLayer(casingLayer, below: routeLayer)
@@ -157,13 +166,14 @@ struct BusRouteLayerManager {
         
         let routeLayer = MLNLineStyleLayer(identifier: routeLayerIdentifier, source: source)
         
-        // The bundled GeoJSON coordinates are temporary demonstration data and must be
-        // replaced later with surveyed or otherwise verified bus route geometry.
+        // Non-provisional route features use the standard route treatment. The active
+        // community-mapped route is styled separately below to communicate its status.
         // The feature has a "color" property, but this SDK version is not yet verified
         // for safely converting GeoJSON string properties into UIColor expressions.
         routeLayer.lineColor = NSExpression(forConstantValue: UIColor.systemRed)
         routeLayer.lineOpacity = NSExpression(forConstantValue: 0.95)
         routeLayer.lineWidth = zoomInterpolatedExpression(stops: routeWidthZoomStops)
+        routeLayer.predicate = NSPredicate(format: "provisional_preview != YES")
         
         style.addLayer(routeLayer)
         AppLogger.debug("Route line layer added: \(routeLayerIdentifier)", category: .route)
@@ -204,6 +214,21 @@ struct BusRouteLayerManager {
             style.insertLayer(futureRouteLayer, above: routeLayer)
         } else {
             style.addLayer(futureRouteLayer)
+        }
+    }
+
+    private static func addProvisionalRouteLineLayerIfNeeded(to style: MLNStyle, source: MLNShapeSource) {
+        guard style.layer(withIdentifier: provisionalRouteLineLayerIdentifier) == nil else { return }
+        let layer = MLNLineStyleLayer(identifier: provisionalRouteLineLayerIdentifier, source: source)
+        layer.predicate = NSPredicate(format: "route_id == %@", BusRoute.provisionalRouteID)
+        layer.lineColor = NSExpression(forConstantValue: UIColor.systemPurple)
+        layer.lineOpacity = NSExpression(forConstantValue: 0.0)
+        layer.lineWidth = zoomInterpolatedExpression(stops: selectedRouteWidthZoomStops)
+        layer.lineDashPattern = NSExpression(forConstantValue: [1.2, 1.2])
+        if let selectedCasing = style.layer(withIdentifier: selectedRouteCasingLayerIdentifier) {
+            style.insertLayer(layer, below: selectedCasing)
+        } else {
+            style.addLayer(layer)
         }
     }
     

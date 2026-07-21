@@ -9,9 +9,9 @@ final class AdminViewModel: ObservableObject {
     @Published private(set) var destinations: [Destination] = []
     @Published private(set) var routeGroups: [RouteGroup] = []
     @Published private(set) var dataSource: TransitNetworkSource = .bundled
-    @Published private(set) var dataVersion = "bundled-demo-v1"
+    @Published private(set) var dataVersion = "community-provisional-v1"
     @Published private(set) var lastUpdatedAt: Date?
-    @Published private(set) var isDemoOnly = true
+    @Published private(set) var isDemoOnly = false
     @Published private(set) var operationsSummary: AdminOperationsSummary?
     @Published private(set) var operationsErrorMessage: String?
     @Published private(set) var isRefreshingOperations = false
@@ -28,7 +28,7 @@ final class AdminViewModel: ObservableObject {
     @Published private(set) var operationalStatistics: AdminOperationalStatistics?
     @Published private(set) var auditEntries: [AdminAuditEntry] = []
     let drivers: [DriverProfile]
-    let demoVehicles: [DriverVehicleAssignment]
+    let availableVehicles: [DriverVehicleAssignment]
     private var operationsService: (any AdminOperationsProviding)?
     
     init(
@@ -36,16 +36,16 @@ final class AdminViewModel: ObservableObject {
         pickupPoints: [PickupPoint]? = nil,
         transfers: [RouteTransfer]? = nil,
         drivers: [DriverProfile]? = nil,
-        demoVehicles: [DriverVehicleAssignment]? = nil
+        availableVehicles: [DriverVehicleAssignment]? = nil
     ) {
         self.routes = routes ?? RouteDataLoader.loadBundledRoutes()
         self.pickupPoints = pickupPoints ?? RouteDataLoader.loadBundledPickupPoints()
         self.transfers = transfers ?? TransferCatalog.loadBundledTransfers()
         self.drivers = drivers ?? [
-            DriverProfile(id: "demo-driver-1", displayName: "Demo Driver"),
-            DriverProfile(id: "demo-driver-2", displayName: "Relief Demo Driver")
+            DriverProfile(id: "local-driver-1", displayName: "Local Driver"),
+            DriverProfile(id: "local-driver-2", displayName: "Relief Driver")
         ]
-        self.demoVehicles = demoVehicles ?? DriverViewModel.defaultVehicles
+        self.availableVehicles = availableVehicles ?? DriverViewModel.defaultVehicles
     }
 
     func applyNetworkResult(_ result: TransitNetworkResult) {
@@ -227,7 +227,7 @@ final class AdminViewModel: ObservableObject {
         catch { operationsErrorMessage = error.localizedDescription }
     }
     
-    var totalDemoRoutes: Int {
+    var totalRoutes: Int {
         routes.count
     }
     
@@ -235,15 +235,15 @@ final class AdminViewModel: ObservableObject {
         routes.filter(\.isActive).count
     }
     
-    var demoPickupPoints: Int {
+    var boardingAreas: Int {
         pickupPoints.count
     }
     
     var activeMockVehicles: Int {
-        demoVehicles.count
+        availableVehicles.count
     }
     
-    var demoDrivers: Int {
+    var availableDrivers: Int {
         drivers.count
     }
     

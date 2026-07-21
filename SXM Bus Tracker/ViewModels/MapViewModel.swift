@@ -90,6 +90,7 @@ final class MapViewModel: ObservableObject {
     private let passengerJourneyStore: PassengerJourneyStore
     private var walkingDirectionsProvider: WalkingDirectionsProviding
     private var walkingRouteRequestTask: Task<Void, Never>?
+    private var destinationWalkingRouteRequestTask: Task<Void, Never>?
     private var lastWalkingRouteRequestPickupID: String?
     private var lastWalkingRouteRequestLocation: CLLocation?
     private var lastWalkingRouteRequestOrigin: CLLocationCoordinate2D?
@@ -141,6 +142,32 @@ final class MapViewModel: ObservableObject {
     var activeJourneyLeg: RouteRecommendationLeg? {
         selectedRecommendation?.legs.first { $0.legIndex == activeJourneyLegIndex }
             ?? selectedRecommendation?.legs.first
+    }
+
+    var activeBusJourneyCoordinates: [CLLocationCoordinate2D] {
+        guard let leg = activeJourneyLeg,
+              let exit = leg.exitPickupPoint,
+              let geometry = routeGeometries[leg.routeID],
+              let start = RouteDistanceCalculator.project(
+                coordinate: CLLocationCoordinate2D(latitude: leg.boardingPickupPoint.latitude, longitude: leg.boardingPickupPoint.longitude),
+                on: geometry.coordinates
+              ),
+              let end = RouteDistanceCalculator.project(
+                coordinate: CLLocationCoordinate2D(latitude: exit.latitude, longitude: exit.longitude),
+                on: geometry.coordinates
+              ),
+              end.progressAlongRouteMetres > start.progressAlongRouteMetres else {
+            return []
+        }
+
+        let firstInteriorIndex = min(start.segmentIndex + 1, geometry.coordinates.count)
+        let lastInteriorIndex = min(end.segmentIndex, geometry.coordinates.count - 1)
+        var coordinates = [start.closestCoordinate]
+        if firstInteriorIndex <= lastInteriorIndex {
+            coordinates.append(contentsOf: geometry.coordinates[firstInteriorIndex...lastInteriorIndex])
+        }
+        coordinates.append(end.closestCoordinate)
+        return coordinates
     }
 
     var canReturnToPreviousJourneyLeg: Bool {
@@ -228,6 +255,9 @@ final class MapViewModel: ObservableObject {
     func selectManualRoute(_ route: BusRoute) {
         clearTripStateKeepingManualRoute()
         selectedRoute = route
+        if route.isProvisional {
+            fitTripRequestID = UUID()
+        }
     }
 
     func toggleFavoriteRoute(_ route: BusRoute) {
@@ -406,7 +436,8 @@ final class MapViewModel: ObservableObject {
     }
 
     func cancelWalkingOnlyTrip() {
-        activeWalkingOnlyDestination = nil; walkingOnlyRoute = nil; walkingOnlyProgress = nil; selectedDestination = nil; tripSelectionState = .none
+        clearPlaceSearch()
+        activeWalkingOnlyDestination = nil; walkingOnlyRoute = nil; walkingOnlyProgress = nil; selectedDestination = nil; walkingRouteFromBusToDestination = nil; tripSelectionState = .none
     }
 
     private func prepareWalkingOnlyRoute(to destination: Destination) {
@@ -434,6 +465,7 @@ final class MapViewModel: ObservableObject {
     }
 
     func selectDestination(_ destination: Destination) {
+        clearPlaceSearch()
         selectedDestination = destination
         recordRecentDestination(destination)
         destinationSearchText = ""
@@ -528,14 +560,22 @@ final class MapViewModel: ObservableObject {
     }
 
     private func refreshDestinationWalkingRoute(for recommendation: RouteRecommendation) {
+        destinationWalkingRouteRequestTask?.cancel()
         guard let destinationCoordinate = recommendation.destination.coordinate,
-              let exit = recommendation.legs.last?.exitPickupPoint else { walkingRouteFromBusToDestination = nil; return }
+              let exit = recommendation.legs.last?.exitPickupPoint else {
+            walkingRouteFromBusToDestination = nil
+            destinationWalkingRouteRequestTask = nil
+            return
+        }
         let origin = CLLocationCoordinate2D(latitude: exit.latitude, longitude: exit.longitude)
         let target = syntheticPickup(at: destinationCoordinate, name: recommendation.destination.name)
-        Task { [weak self, walkingDirectionsProvider] in
+        let recommendationID = recommendation.id
+        destinationWalkingRouteRequestTask = Task { [weak self, walkingDirectionsProvider] in
             let route = await walkingDirectionsProvider.walkingRoute(from: origin, to: target)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  self?.selectedRecommendation?.id == recommendationID else { return }
             self?.walkingRouteFromBusToDestination = route
+            self?.destinationWalkingRouteRequestTask = nil
         }
     }
 
@@ -666,6 +706,7 @@ final class MapViewModel: ObservableObject {
     }
 
     func clearTrip() {
+        clearPlaceSearch()
         selectedDestination = nil
         selectedRecommendation = nil
         activeJourneyLegIndex = 1
@@ -682,6 +723,13 @@ final class MapViewModel: ObservableObject {
         lastRecommendationVehicleSignature = nil
         activePassengerJourney = nil
         walkingRouteToPickup = nil
+        walkingRouteFromBusToDestination = nil
+        destinationWalkingRouteRequestTask?.cancel()
+        destinationWalkingRouteRequestTask = nil
+        activeWalkingOnlyDestination = nil
+        walkingOnlyRoute = nil
+        walkingOnlyProgress = nil
+        isLoadingWalkingOnlyRoute = false
         walkingRouteRequestTask?.cancel()
         walkingRouteRequestTask = nil
         walkingRerouteTask?.cancel()
@@ -696,6 +744,7 @@ final class MapViewModel: ObservableObject {
     }
 
     private func clearTripStateKeepingManualRoute() {
+        clearPlaceSearch()
         selectedDestination = nil
         selectedRecommendation = nil
         activeJourneyLegIndex = 1
@@ -710,6 +759,13 @@ final class MapViewModel: ObservableObject {
         lastRecommendationLocation = nil
         lastRecommendationVehicleSignature = nil
         walkingRouteToPickup = nil
+        walkingRouteFromBusToDestination = nil
+        destinationWalkingRouteRequestTask?.cancel()
+        destinationWalkingRouteRequestTask = nil
+        activeWalkingOnlyDestination = nil
+        walkingOnlyRoute = nil
+        walkingOnlyProgress = nil
+        isLoadingWalkingOnlyRoute = false
         walkingRouteRequestTask?.cancel()
         walkingRouteRequestTask = nil
         walkingRerouteTask?.cancel()

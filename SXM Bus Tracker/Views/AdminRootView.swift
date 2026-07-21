@@ -39,12 +39,13 @@ struct AdminRootView: View {
                     Text(viewModel.dataSource.displayName)
                     Text("Version: \(viewModel.dataVersion)")
                     if let updated = viewModel.lastUpdatedAt { Text("Updated: \(updated.formatted())") }
-                    if viewModel.isDemoOnly { Label("Demo-only network data", systemImage: "exclamationmark.triangle") }
-                    summaryRow("Total demo routes", value: viewModel.totalDemoRoutes, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                    Label("Active route is provisional", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.purple)
+                    summaryRow("Active routes", value: viewModel.totalRoutes, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
                     summaryRow("Active direction routes", value: viewModel.activeDirectionSpecificRoutes, systemImage: "arrow.triangle.branch")
-                    summaryRow("Demo pickup points", value: viewModel.demoPickupPoints, systemImage: "mappin.circle")
-                    summaryRow("Active mock vehicles", value: viewModel.activeMockVehicles, systemImage: "bus")
-                    summaryRow("Demo drivers", value: viewModel.demoDrivers, systemImage: "person.2")
+                    summaryRow("Recommended boarding areas", value: viewModel.boardingAreas, systemImage: "mappin.circle")
+                    summaryRow("Available vehicles", value: viewModel.activeMockVehicles, systemImage: "bus")
+                    summaryRow("Available drivers", value: viewModel.availableDrivers, systemImage: "person.2")
                     summaryRow("Active trips", value: viewModel.activeTrips, systemImage: "play.circle")
                     summaryRow("Service alerts", value: serviceAlertStore.alerts.count, systemImage: "exclamationmark.bubble")
                 }
@@ -74,7 +75,7 @@ struct AdminRootView: View {
                 }
                 
                 Section {
-                    Text("Admin data is local demo state. Bundled GeoJSON is read-only in this phase.")
+                    Text("Boarding landmarks are provisional and are not official stops. Exact boarding availability may vary by driver.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

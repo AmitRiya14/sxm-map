@@ -135,7 +135,7 @@ After migrations and seed data:
 
 ```bash
 docker compose run --rm api python -m app.scripts.seed_dev_users
-docker compose run --rm api python -m app.scripts.seed_demo_network
+docker compose run --rm api python -m app.scripts.seed_transit_network
 docker compose up api
 python -m app.scripts.local_smoke_test
 ```

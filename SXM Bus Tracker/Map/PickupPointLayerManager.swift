@@ -164,16 +164,16 @@ struct PickupPointLayerManager {
         pickupLayer.minimumZoomLevel = 13
         pickupLayer.predicate = NSPredicate(format: "active == YES")
         
-        // The bundled pickup point coordinates are temporary demonstration data and must be
-        // replaced later with surveyed or otherwise verified pickup locations.
+        // These are provisional boarding landmarks rather than official stops. Orange styling
+        // keeps them distinct from blue live-location and search overlays.
         pickupLayer.circleRadius = NSExpression(
             forMLNInterpolating: NSExpression(forKeyPath: "zoomLevel"),
             curveType: .linear,
             parameters: nil,
             stops: NSExpression(forConstantValue: circleRadiusZoomStops)
         )
-        pickupLayer.circleColor = NSExpression(forConstantValue: UIColor.white)
-        pickupLayer.circleStrokeColor = NSExpression(forConstantValue: UIColor.darkGray)
+        pickupLayer.circleColor = NSExpression(forConstantValue: UIColor.systemOrange.withAlphaComponent(0.35))
+        pickupLayer.circleStrokeColor = NSExpression(forConstantValue: UIColor.systemOrange)
         pickupLayer.circleStrokeWidth = NSExpression(forConstantValue: 2)
         
         style.addLayer(pickupLayer)

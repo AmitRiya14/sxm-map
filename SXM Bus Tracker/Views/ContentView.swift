@@ -47,6 +47,7 @@ struct ContentView: View {
                        followsSelectedVehicle: viewModel.isFollowingSelectedVehicle,
                        recommendedPickupPoint: viewModel.recommendedPickupPoint,
                        transferPoint: viewModel.transferPoint,
+                       busJourneyCoordinates: viewModel.activeBusJourneyCoordinates,
                        walkingRoute: viewModel.displayedWalkingRoute,
                        destinationWalkingRoute: viewModel.walkingRouteFromBusToDestination,
                        destinationCoordinate: viewModel.selectedDestination?.coordinate,
@@ -214,6 +215,10 @@ struct ContentView: View {
                     )
                     .padding(.horizontal, 16)
                     .padding(.bottom, 92)
+                } else if viewModel.selectedRoute?.isProvisional == true {
+                    ProvisionalRouteReviewCard()
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 92)
                 } else {
                     NearestPickupCard(
                         pickupPoint: viewModel.nearestPickupPoint,
@@ -586,6 +591,23 @@ struct ContentView: View {
     }
 }
 
+private struct ProvisionalRouteReviewCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("Philipsburg to Maho — Provisional", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundStyle(.purple)
+            Text("Provisional community-mapped route. The exact path, boarding location and final destination may vary by driver.")
+                .font(.subheadline)
+            Text("Closest points along the route are review references only. Confirm the destination sign with the driver. Route may vary by driver.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
 @MainActor
 private struct WalkingOnlyTripCard: View {
     let destination: Destination
@@ -756,6 +778,7 @@ private struct PassengerJourneyGuidanceCard: View {
     let onSelectSuggestedVehicle: () -> Void
     let onCancel: () -> Void
     @State private var isShowingWalkingSteps = false
+    @State private var isCollapsed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -768,64 +791,74 @@ private struct PassengerJourneyGuidanceCard: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer()
-                if journey.totalLegCount > 1 {
+                if journey.totalLegCount > 1 && !isCollapsed {
                     Text("Leg \(journey.currentLegIndex) of \(journey.totalLegCount)")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.secondary)
                 }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { isCollapsed.toggle() }
+                } label: {
+                    Image(systemName: isCollapsed ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isCollapsed ? "Expand trip details" : "Minimize trip details")
             }
 
-            Text(activeRouteTitle)
-                .font(.footnote.weight(.semibold))
-            Text("Pickup: \(pickupName)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text(pickupGuidanceText)
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Use caution and follow local pedestrian and traffic rules.")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if journey.state == .headingToPickup, let walkingRoute {
-                walkingRouteSummary(walkingRoute)
-                if isRecalculatingWalkingRoute {
-                    Label("Recalculating walking route...", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.secondary)
+            if !isCollapsed {
+                Text(activeRouteTitle)
+                    .font(.footnote.weight(.semibold))
+                Text("Pickup: \(pickupName)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(pickupGuidanceText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Use caution and follow local pedestrian and traffic rules.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if journey.state == .headingToPickup, let walkingRoute {
+                    walkingRouteSummary(walkingRoute)
+                    if isRecalculatingWalkingRoute {
+                        Label("Recalculating walking route...", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    if let walkingRerouteWarningMessage {
+                        Text(walkingRerouteWarningMessage)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    walkingStartControls
                 }
-                if let walkingRerouteWarningMessage {
-                    Text(walkingRerouteWarningMessage)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                walkingStartControls
-            }
-            Text(vehicleText)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text("ETA: \(etaText)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text(JourneyPresentationFormatter.lastUpdated(lastVehicleUpdateTime))
-                .font(.caption2)
-                .foregroundColor(.secondary)
+                Text(vehicleText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text("ETA: \(etaText)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(JourneyPresentationFormatter.lastUpdated(lastVehicleUpdateTime))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
 
-            HStack {
-                Button(journey.state.primaryActionTitle, action: onPrimaryAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(journey.state.isTerminal || (journey.state == .waitingAtPickup && suggestedVehicle == nil))
-                if journey.state == .waitingAtPickup, suggestedVehicle != nil {
-                    Button("Use Suggested Bus", action: onSelectSuggestedVehicle)
+                HStack {
+                    Button(journey.state.primaryActionTitle, action: onPrimaryAction)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(journey.state.isTerminal || (journey.state == .waitingAtPickup && suggestedVehicle == nil))
+                    if journey.state == .waitingAtPickup, suggestedVehicle != nil {
+                        Button("Use Suggested Bus", action: onSelectSuggestedVehicle)
+                            .buttonStyle(.bordered)
+                    }
+                    Button("Cancel", role: .destructive, action: onCancel)
                         .buttonStyle(.bordered)
+                        .disabled(journey.state.isTerminal)
                 }
-                Button("Cancel", role: .destructive, action: onCancel)
-                    .buttonStyle(.bordered)
-                    .disabled(journey.state.isTerminal)
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
         .padding(12)
         .background(Color.white.opacity(0.96))

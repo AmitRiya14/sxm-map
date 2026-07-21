@@ -30,7 +30,9 @@ class NetworkService:
         transfers = self.transfers(route_ids, pickup_ids, destination_ids)
 
         for route in routes:
-            if route.route_group_id not in route_group_ids or route.reverse_route_id not in route_ids:
+            if route.route_group_id not in route_group_ids or (
+                route.reverse_route_id is not None and route.reverse_route_id not in route_ids
+            ):
                 raise RuntimeError("Invalid route network relationship.")
             if not set(route.destination_ids).issubset(destination_ids):
                 raise RuntimeError("Invalid route destination relationship.")
@@ -40,8 +42,8 @@ class NetworkService:
 
         last_updated = max((geometry.updated_at for geometry in geometries), default=datetime.now(timezone.utc))
         return NetworkBootstrapResponse(
-            data_version="demo-v1", generated_at=datetime.now(timezone.utc), last_updated_at=last_updated,
-            demo_only=True, destinations=destinations, route_groups=route_groups, routes=routes,
+            data_version="community-provisional-v1", generated_at=datetime.now(timezone.utc), last_updated_at=last_updated,
+            demo_only=False, destinations=destinations, route_groups=route_groups, routes=routes,
             route_geometries=geometries, pickup_points=pickups, transfers=transfers,
         )
 

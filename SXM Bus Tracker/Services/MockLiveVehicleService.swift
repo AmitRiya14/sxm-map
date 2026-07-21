@@ -45,34 +45,18 @@ final class MockLiveVehicleService: ObservableObject, LiveVehicleProviding {
     private var lastLoggedTimerValidity: Bool?
     private let updateInterval: TimeInterval = AppConfiguration.current.liveVehiclePollingInterval
     private let mockSpeedMetresPerSecond = 8.0
-    private static let westboundDemoRouteID = "demo-philipsburg-maho-westbound"
-    private static let eastboundDemoRouteID = "demo-maho-philipsburg-eastbound"
-    private static let northboundDemoRouteID = "demo-cole-bay-dutch-quarter-northbound"
-    private static let southboundDemoRouteID = "demo-dutch-quarter-cole-bay-southbound"
+    private static let provisionalRouteID = BusRoute.provisionalRouteID
     
     init() {
         let loadedGeometries = RouteGeometry.loadBundledGeometries()
-        let westboundCoordinates = loadedGeometries[Self.westboundDemoRouteID]?.coordinates ?? Self.fallbackWestboundRouteCoordinates
-        let eastboundCoordinates = loadedGeometries[Self.eastboundDemoRouteID]?.coordinates ?? Array(Self.fallbackWestboundRouteCoordinates.reversed())
-        let northboundCoordinates = loadedGeometries[Self.northboundDemoRouteID]?.coordinates ?? Self.fallbackNorthboundRouteCoordinates
-        let southboundCoordinates = loadedGeometries[Self.southboundDemoRouteID]?.coordinates ?? Array(Self.fallbackNorthboundRouteCoordinates.reversed())
+        let routeCoordinates = loadedGeometries[Self.provisionalRouteID]?.coordinates ?? Self.fallbackWestboundRouteCoordinates
         routeCoordinatesByID = [
-            Self.westboundDemoRouteID: westboundCoordinates,
-            Self.eastboundDemoRouteID: eastboundCoordinates,
-            Self.northboundDemoRouteID: northboundCoordinates,
-            Self.southboundDemoRouteID: southboundCoordinates
+            Self.provisionalRouteID: routeCoordinates
         ]
-        let westboundLength = Self.routeLength(for: westboundCoordinates)
-        let eastboundLength = Self.routeLength(for: eastboundCoordinates)
-        let northboundLength = Self.routeLength(for: northboundCoordinates)
-        let southboundLength = Self.routeLength(for: southboundCoordinates)
+        let routeLength = Self.routeLength(for: routeCoordinates)
         vehicleStates = [
-            MockVehicleState(vehicleID: "mock-bus-001", publicVehicleCode: "BUS 101", routeID: Self.westboundDemoRouteID, distanceAlongRoute: 0),
-            MockVehicleState(vehicleID: "mock-bus-002", publicVehicleCode: "BUS 204", routeID: Self.westboundDemoRouteID, distanceAlongRoute: westboundLength * 0.45),
-            MockVehicleState(vehicleID: "mock-bus-003", publicVehicleCode: "BUS 305", routeID: Self.eastboundDemoRouteID, distanceAlongRoute: 0),
-            MockVehicleState(vehicleID: "mock-bus-004", publicVehicleCode: "BUS 412", routeID: Self.eastboundDemoRouteID, distanceAlongRoute: eastboundLength * 0.5),
-            MockVehicleState(vehicleID: "mock-bus-005", publicVehicleCode: "BUS 518", routeID: Self.northboundDemoRouteID, distanceAlongRoute: northboundLength * 0.2),
-            MockVehicleState(vehicleID: "mock-bus-006", publicVehicleCode: "BUS 619", routeID: Self.southboundDemoRouteID, distanceAlongRoute: southboundLength * 0.35)
+            MockVehicleState(vehicleID: "mock-bus-001", publicVehicleCode: "BUS 101", routeID: Self.provisionalRouteID, distanceAlongRoute: 0),
+            MockVehicleState(vehicleID: "mock-bus-002", publicVehicleCode: "BUS 204", routeID: Self.provisionalRouteID, distanceAlongRoute: routeLength * 0.45)
         ]
     }
     

@@ -1,0 +1,72 @@
+{
+  "type": "FeatureCollection",
+  "properties": {
+    "diagnostic": "longest consecutive segment in merged LineString",
+    "distance_metres": 414.2,
+    "indexing": "zero-based"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "diagnostic_role": "surrounding_context",
+        "coordinate_indexes": "229-240"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.097119, 18.043902],
+          [-63.097227, 18.043834],
+          [-63.097387, 18.043738],
+          [-63.0976, 18.04365],
+          [-63.099109, 18.043432],
+          [-63.099575, 18.04316],
+          [-63.103444, 18.042577],
+          [-63.105724, 18.042217],
+          [-63.10592, 18.042206],
+          [-63.108355, 18.042488],
+          [-63.110708, 18.042729],
+          [-63.110843, 18.042795]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "diagnostic_role": "measured_segment",
+        "from_index": 234,
+        "to_index": 235,
+        "distance_metres": 414.16297650683316
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-63.099575, 18.04316],
+          [-63.103444, 18.042577]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "diagnostic_role": "segment_start",
+        "coordinate_index": 234
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.099575, 18.04316]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "diagnostic_role": "segment_end",
+        "coordinate_index": 235
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-63.103444, 18.042577]
+      }
+    }
+  ]
+}

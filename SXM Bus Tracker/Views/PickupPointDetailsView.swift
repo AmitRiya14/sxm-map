@@ -11,8 +11,8 @@ struct PickupPointDetailsView: View {
                     detailRow(title: "Landmark", value: pickupPoint.landmark)
                     detailRow(title: "Direction", value: pickupPoint.direction)
                     detailRow(title: "Routes", value: pickupPoint.routeIDs.joined(separator: ", "))
-                    detailRow(title: "Official Stop", value: pickupPoint.isOfficialStop ? "Yes" : "No")
-                    detailRow(title: "Accessible", value: pickupPoint.isAccessible ? "Yes" : "No")
+                    detailRow(title: "Status", value: pickupPoint.isOfficialStop ? "Official stop" : "Recommended boarding area — not an official stop")
+                    detailRow(title: "Accessibility", value: pickupPoint.isAccessible ? "Reported accessible" : "Unknown")
                 }
                 
                 Section("Debug Coordinates") {

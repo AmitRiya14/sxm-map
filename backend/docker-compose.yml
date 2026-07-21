@@ -22,7 +22,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - "../SXM Bus Tracker/Resources:/demo-data:ro"
+      - "./data/provisional_routes:/app/data/provisional_routes:ro"
     depends_on:
       db:
         condition: service_healthy

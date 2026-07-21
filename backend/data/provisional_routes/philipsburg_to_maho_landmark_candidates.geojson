@@ -1,0 +1,261 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "clem-labega-square",
+        "name": "Clem Labega Square / Emmaplein bus area",
+        "general_area": "Philipsburg",
+        "landmark_type": "terminal_or_hub",
+        "latitude": 18.0250761,
+        "longitude": -63.0451508,
+        "nearest_route_latitude": 18.024853,
+        "nearest_route_longitude": -63.045304,
+        "distance_to_route_metres": 29.6,
+        "distance_along_route_metres": 981.0,
+        "sequence": 1,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "OpenStreetMap way 363258881; Visit St. Maarten bus routes",
+        "notes": "Mapped square centre; the exact boarding position within or beside the square requires field approval.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.0451508,
+          18.0250761
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "senna-drive-bush-road",
+        "name": "Bush Road near Senna Drive / Cost U Less roadside area",
+        "general_area": "Bush Road",
+        "landmark_type": "boarding_landmark",
+        "latitude": 18.034736844105556,
+        "longitude": -63.06316192582758,
+        "nearest_route_latitude": 18.034736844105556,
+        "nearest_route_longitude": -63.06316192582758,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 3295.9,
+        "sequence": 2,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "Visit St. Maarten bus routes; Government of Sint Maarten VROMI; OpenStreetMap Cost U Less way 167811710",
+        "notes": "Cost U Less is the published area reference. The marker is placed on the traced roadside route rather than at the store centre; confirm the exact Senna Drive junction and safe boarding side manually.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.06316192582758,
+          18.034736844105556
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "carrefour-bush-road",
+        "name": "Bush Road near Carrefour Market roadside area",
+        "general_area": "Bush Road",
+        "landmark_type": "boarding_landmark",
+        "latitude": 18.035110630839707,
+        "longitude": -63.06398343413065,
+        "nearest_route_latitude": 18.035110630839707,
+        "nearest_route_longitude": -63.06398343413065,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 3392.3,
+        "sequence": 3,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "Carrefour Market SXM store locations; OpenStreetMap way 43956286",
+        "notes": "This is the Bush Road Carrefour area reference, not Carrefour Market Cole Bay at 53 Union Road. The marker is placed on the traced roadside route rather than inside the building; approve a safe boarding location separately.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.06398343413065,
+          18.035110630839707
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "cole-bay-substation-junction",
+        "name": "Cole Bay substation / Midas Roundabout road-junction area",
+        "general_area": "Cole Bay",
+        "landmark_type": "transfer_or_boarding_zone",
+        "latitude": 18.0319,
+        "longitude": -63.0791,
+        "nearest_route_latitude": 18.0319721756552,
+        "nearest_route_longitude": -63.0790201756552,
+        "distance_to_route_metres": 11.6,
+        "distance_along_route_metres": 6301.3,
+        "sequence": 4,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "Visit St. Maarten bus routes; OpenStreetMap road network",
+        "notes": "Approximate junction of Welfare Road, A.J.C. Brouwers Road and Union Road. This is a review zone, not an exact stop.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.0791,
+          18.0319
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "welfare-road-royal-palm",
+        "name": "Welfare Road near Simpson Bay Bridge / Royal Palm roadside area",
+        "general_area": "Simpson Bay",
+        "landmark_type": "boarding_landmark",
+        "latitude": 18.035005,
+        "longitude": -63.09353,
+        "nearest_route_latitude": 18.035005,
+        "nearest_route_longitude": -63.09353,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 8197.2,
+        "sequence": 5,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "Visit St. Maarten bus routes; OpenStreetMap way 168210157",
+        "notes": "Royal Palm and Simpson Bay Bridge identify the area. The marker is placed on the traced roadside route rather than inside the resort; confirm the safe boarding side after manual review.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.09353,
+          18.035005
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "sxm-airport-roadside",
+        "name": "Princess Juliana International Airport roadside point",
+        "general_area": "Airport",
+        "landmark_type": "destination_and_boarding_landmark",
+        "latitude": 18.04488604160671,
+        "longitude": -63.11354482967705,
+        "nearest_route_latitude": 18.04488604160671,
+        "nearest_route_longitude": -63.11354482967704,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 11669.7,
+        "sequence": 6,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "OpenStreetMap terminal way 167636055; traced provisional route",
+        "notes": "The terminal was used only to identify the area. The candidate coordinate is moved to the closest point on the traced roadside route, not inside the terminal or on the runway.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.11354482967705,
+          18.04488604160671
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "maho-village-roadside",
+        "name": "Maho Village roadside point",
+        "general_area": "Maho",
+        "landmark_type": "destination_landmark",
+        "latitude": 18.04668925063219,
+        "longitude": -63.12491584591938,
+        "nearest_route_latitude": 18.04668925063219,
+        "nearest_route_longitude": -63.12491584591938,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 13582.0,
+        "sequence": 7,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "OpenStreetMap Maho place node 5116701404; traced provisional route",
+        "notes": "The mapped Maho area centre was used only to identify the area. The candidate coordinate is moved to the closest point on the traced roadside route.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.12491584591938,
+          18.04668925063219
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "candidate_id": "mullet-bay-route-endpoint",
+        "name": "Mullet Bay route endpoint",
+        "general_area": "Mullet Bay",
+        "landmark_type": "provisional_terminal_or_end_destination",
+        "latitude": 18.048757,
+        "longitude": -63.12888,
+        "nearest_route_latitude": 18.048757,
+        "nearest_route_longitude": -63.12888,
+        "distance_to_route_metres": 0.0,
+        "distance_along_route_metres": 14108.7,
+        "sequence": 8,
+        "verification_status": "provisional",
+        "is_official_stop": false,
+        "source": "Traced provisional route; Visit St. Maarten bus routes",
+        "notes": "Uses the traced route endpoint. Buses commonly display Maho while published route information describes Mullet Bay as the normal endpoint; exact turnaround requires field verification.",
+        "requires_manual_approval": true,
+        "safety_information": "unknown",
+        "accessibility_information": "unknown",
+        "side_of_road": "unknown",
+        "boarding_direction": "unknown"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -63.12888,
+          18.048757
+        ]
+      }
+    }
+  ]
+}

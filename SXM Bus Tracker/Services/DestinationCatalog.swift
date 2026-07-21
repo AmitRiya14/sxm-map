@@ -50,8 +50,7 @@ struct DestinationCatalog {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
     
-    private static let demoPhilipsburgMahoRouteGroupID = "demo-philipsburg-maho"
-    private static let demoColeBayDutchQuarterRouteGroupID = "demo-cole-bay-dutch-quarter"
+    private static let provisionalRouteGroupID = "provisional-philipsburg-maho"
     
     private static let defaultDestinations: [Destination] = [
         Destination(
@@ -59,8 +58,8 @@ struct DestinationCatalog {
             displayName: "Maho",
             aliases: ["Airport"],
             coordinate: CLLocationCoordinate2D(latitude: 18.0391, longitude: -63.1267),
-            supportedRouteGroupIDs: [demoPhilipsburgMahoRouteGroupID],
-            description: "Demo destination near the airport road area.",
+            supportedRouteGroupIDs: [provisionalRouteGroupID],
+            description: "Destination along the provisional Philipsburg-to-Maho route.",
             isAvailable: true,
             unavailableReason: nil
         ),
@@ -69,8 +68,8 @@ struct DestinationCatalog {
             displayName: "Simpson Bay",
             aliases: ["Lagoon"],
             coordinate: CLLocationCoordinate2D(latitude: 18.0360, longitude: -63.0784),
-            supportedRouteGroupIDs: [demoPhilipsburgMahoRouteGroupID],
-            description: "Demo destination along the westbound corridor.",
+            supportedRouteGroupIDs: [provisionalRouteGroupID],
+            description: "Destination along the provisional outbound corridor.",
             isAvailable: true,
             unavailableReason: nil
         ),
@@ -79,8 +78,8 @@ struct DestinationCatalog {
             displayName: "Cole Bay",
             aliases: ["Causeway"],
             coordinate: CLLocationCoordinate2D(latitude: 18.0319, longitude: -63.0661),
-            supportedRouteGroupIDs: [demoPhilipsburgMahoRouteGroupID, demoColeBayDutchQuarterRouteGroupID],
-            description: "Demo destination near the causeway approach.",
+            supportedRouteGroupIDs: [provisionalRouteGroupID],
+            description: "Destination along the provisional outbound corridor.",
             isAvailable: true,
             unavailableReason: nil
         ),
@@ -89,8 +88,8 @@ struct DestinationCatalog {
             displayName: "Philipsburg",
             aliases: ["Town"],
             coordinate: CLLocationCoordinate2D(latitude: 18.0262, longitude: -63.0458),
-            supportedRouteGroupIDs: [demoPhilipsburgMahoRouteGroupID],
-            description: "Demo destination at the Philipsburg end of the demo corridor.",
+            supportedRouteGroupIDs: [provisionalRouteGroupID],
+            description: "Origin of the provisional outbound route.",
             isAvailable: true,
             unavailableReason: nil
         ),
@@ -102,17 +101,17 @@ struct DestinationCatalog {
             supportedRouteGroupIDs: [],
             description: nil,
             isAvailable: false,
-            unavailableReason: "No Marigot route is included in the bundled demo data yet."
+            unavailableReason: "No supported route currently serves Marigot."
         ),
         Destination(
             id: "dutch-quarter",
             displayName: "Dutch Quarter",
-            aliases: ["Dutch Quarter Demo"],
+            aliases: ["Dutch Quarter"],
             coordinate: CLLocationCoordinate2D(latitude: 18.0442, longitude: -63.0485),
-            supportedRouteGroupIDs: [demoColeBayDutchQuarterRouteGroupID],
-            description: "Demo destination reachable through an explicit Cole Bay transfer.",
-            isAvailable: true,
-            unavailableReason: nil
+            supportedRouteGroupIDs: [],
+            description: nil,
+            isAvailable: false,
+            unavailableReason: "No supported route currently serves Dutch Quarter."
         ),
         Destination(
             id: "french-quarter",

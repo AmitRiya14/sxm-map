@@ -42,7 +42,7 @@ struct TransitNetworkDTOMapper {
             return RouteGroup(id: item.id, displayName: item.displayName, originDestinationID: item.originDestinationID, destinationDestinationID: item.destinationDestinationID, isActive: item.isActive, demoNote: item.demoNote)
         }
         let routes = try dto.routes.map { item -> BusRoute in
-            guard groupIDs.contains(item.routeGroupID), destinationIDs.contains(item.originDestinationID), destinationIDs.contains(item.destinationDestinationID), Set(item.destinationIDs).isSubset(of: destinationIDs), item.reverseRouteID.map(routeIDs.contains) ?? false else { throw TransitNetworkMappingError.invalid("Unknown route reference.") }
+            guard groupIDs.contains(item.routeGroupID), destinationIDs.contains(item.originDestinationID), destinationIDs.contains(item.destinationDestinationID), Set(item.destinationIDs).isSubset(of: destinationIDs), item.reverseRouteID.map(routeIDs.contains) ?? true else { throw TransitNetworkMappingError.invalid("Unknown route reference.") }
             return BusRoute(id: item.id, routeID: item.id, routeGroupID: item.routeGroupID, name: item.name, displayName: item.displayName, originName: item.originName, destinationName: item.destinationName, originDestinationID: item.originDestinationID, terminalDestinationID: item.destinationDestinationID, colorHex: item.color, direction: item.direction, isActive: item.isActive, loops: item.loops, reverseRouteID: item.reverseRouteID, destinationIDs: item.destinationIDs)
         }
         let geometries = try dto.routeGeometries.map { item -> RouteGeometry in

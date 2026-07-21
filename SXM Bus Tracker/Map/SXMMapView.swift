@@ -15,6 +15,7 @@ struct SXMMapView: UIViewRepresentable {
     let followsSelectedVehicle: Bool
     let recommendedPickupPoint: PickupPoint?
     let transferPoint: PickupPoint?
+    let busJourneyCoordinates: [CLLocationCoordinate2D]
     let walkingRoute: WalkingRoute?
     let destinationWalkingRoute: WalkingRoute?
     let destinationCoordinate: CLLocationCoordinate2D?
@@ -68,6 +69,7 @@ struct SXMMapView: UIViewRepresentable {
         context.coordinator.applyRouteHighlightIfNeeded(on: style)
         context.coordinator.applyPickupFilterIfNeeded(on: style)
         context.coordinator.applyRecommendedPickupIfNeeded(on: style)
+        context.coordinator.applyBusJourneySegmentIfNeeded(on: style)
         context.coordinator.applyWalkingRouteIfNeeded(on: style)
         context.coordinator.applyDestinationWalkingRouteIfNeeded(on: style)
         context.coordinator.applyDestinationMarkerIfNeeded(on: style)
@@ -100,6 +102,7 @@ struct SXMMapView: UIViewRepresentable {
         private var lastRouteHighlightKey: String?
         private var lastPickupFilterKey: String?
         private var lastRecommendedPickupKey: String?
+        private var lastBusJourneySegmentKey: String?
         private var lastWalkingRouteKey: String?
         private var lastDestinationWalkingRouteKey: String?
         private var lastDestinationMarkerKey: String?
@@ -125,12 +128,13 @@ struct SXMMapView: UIViewRepresentable {
             }
 
             addRoadLayerIfNeeded(to: style, source: customSource)
-            BusRouteLayerManager.addDemonstrationRouteIfNeeded(to: style)
+            BusRouteLayerManager.addRouteLayersIfNeeded(to: style)
             PickupPointLayerManager.addPickupPointsIfNeeded(to: style)
             applyNetworkDataIfNeeded(on: style)
             applyRouteHighlightIfNeeded(on: style)
             applyPickupFilterIfNeeded(on: style)
             applyRecommendedPickupIfNeeded(on: style)
+            applyBusJourneySegmentIfNeeded(on: style)
             applyWalkingRouteIfNeeded(on: style)
             applyDestinationWalkingRouteIfNeeded(on: style)
             applyDestinationMarkerIfNeeded(on: style)
@@ -238,6 +242,13 @@ struct SXMMapView: UIViewRepresentable {
             PickupPointLayerManager.updateRecommendedPickupPoint(parent.recommendedPickupPoint, on: style)
             PickupPointLayerManager.updateTransferPickupPoint(parent.transferPoint, on: style)
             lastRecommendedPickupKey = key
+        }
+
+        func applyBusJourneySegmentIfNeeded(on style: MLNStyle) {
+            let key = parent.busJourneyCoordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+            guard key != lastBusJourneySegmentKey else { return }
+            BusJourneySegmentLayerManager.addOrUpdate(parent.busJourneyCoordinates, on: style)
+            lastBusJourneySegmentKey = key
         }
 
         func applyWalkingRouteIfNeeded(on style: MLNStyle) {
@@ -432,6 +443,14 @@ struct SXMMapView: UIViewRepresentable {
             }
 
             lastHandledFitTripRequestID = requestID
+
+            if parent.recommendedPickupPoint == nil,
+               let selectedRouteID = parent.selectedRouteID,
+               let routeCoordinates = parent.viewModel.routeGeometries[selectedRouteID]?.coordinates,
+               routeCoordinates.count >= 2 {
+                fitMap(mapView, to: routeCoordinates)
+                return
+            }
 
             guard let pickupPoint = parent.recommendedPickupPoint else {
                 return

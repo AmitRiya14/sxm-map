@@ -53,7 +53,7 @@ struct RouteRecommendationService {
         guard !transferRecommendations.isEmpty else {
             return RouteRecommendationResponse(
                 recommendations: [],
-                emptyStateMessage: "No supported route is available with the current demo data."
+                emptyStateMessage: "No supported route is available in the required travel direction."
             )
         }
         
@@ -102,7 +102,7 @@ struct RouteRecommendationService {
                 originDestinationID: route.originDestinationID,
                 destinationDestinationID: destination.id,
                 boardingPickupPoint: boardingPickup,
-                exitPickupPoint: exitPickup(for: destination, on: route, pickupPoints: pickupPoints),
+                exitPickupPoint: exitPoint(for: destination, on: route, after: boardingPickup),
                 direction: route.directionDisplayName,
                 routeGeometryID: route.routeID,
                 approachingVehicles: routeVehicles,
@@ -212,7 +212,7 @@ struct RouteRecommendationService {
                 originDestinationID: secondRoute.originDestinationID,
                 destinationDestinationID: destination.id,
                 boardingPickupPoint: transferDeparturePickup,
-                exitPickupPoint: exitPickup(for: destination, on: secondRoute, pickupPoints: pickupPoints),
+                exitPickupPoint: exitPoint(for: destination, on: secondRoute, after: transferDeparturePickup),
                 direction: secondRoute.directionDisplayName,
                 routeGeometryID: secondRoute.routeID,
                 approachingVehicles: secondRouteVehicles,
@@ -297,17 +297,30 @@ struct RouteRecommendationService {
         return earlierProgress < laterProgress
     }
     
-    private func exitPickup(for destination: Destination, on route: BusRoute, pickupPoints: [PickupPoint]) -> PickupPoint? {
-        guard let destinationCoordinate = destination.coordinate else {
+    private func exitPoint(for destination: Destination, on route: BusRoute, after boardingPickup: PickupPoint) -> PickupPoint? {
+        guard let destinationCoordinate = destination.coordinate,
+              let geometry = routeGeometries[route.routeID],
+              let destinationProjection = RouteDistanceCalculator.project(coordinate: destinationCoordinate, on: geometry.coordinates),
+              let boardingProgress = progress(of: boardingPickup, on: route),
+              destinationProjection.progressAlongRouteMetres > boardingProgress else {
             return nil
         }
-        
-        return pickupPoints
-            .filter { $0.isActive && $0.routeIDs.contains(route.routeID) }
-            .min { first, second in
-                distance(from: CLLocation(latitude: destinationCoordinate.latitude, longitude: destinationCoordinate.longitude), to: first) ?? .greatestFiniteMagnitude
-                    < distance(from: CLLocation(latitude: destinationCoordinate.latitude, longitude: destinationCoordinate.longitude), to: second) ?? .greatestFiniteMagnitude
-            }
+
+        let coordinate = destinationProjection.closestCoordinate
+        return PickupPoint(
+            id: "route-exit-\(route.routeID)-\(destination.id)",
+            pickupPointID: "route-exit",
+            name: "Closest route point near \(destination.name)",
+            landmark: destination.name,
+            routeIDs: [route.routeID],
+            routeGroupIDs: [route.routeGroupID],
+            direction: route.direction,
+            isOfficialStop: false,
+            isAccessible: false,
+            isActive: true,
+            latitude: coordinate.latitude,
+            longitude: coordinate.longitude
+        )
     }
     
     private func progress(of pickupPoint: PickupPoint, on route: BusRoute) -> CLLocationDistance? {

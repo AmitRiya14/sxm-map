@@ -4,257 +4,249 @@
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-westbound-pickup-philipsburg",
-        "name": "Philipsburg Demo Pickup",
-        "landmark": "Boardwalk area",
-        "route_ids": ["demo-philipsburg-maho-westbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "westbound",
+        "pickup_point_id": "boarding-area-clem-labega-square",
+        "name": "Clem Labega Square / Emmaplein bus area",
+        "landmark": "Recommended boarding area — Philipsburg",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Clem Labega Square / Emmaplein bus area",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 1,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.0458, 18.0262]
+        "coordinates": [
+          -63.0451508,
+          18.0250761
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-westbound-pickup-cole-bay",
-        "name": "Cole Bay Westbound Demo Pickup",
-        "landmark": "Causeway approach",
-        "route_ids": ["demo-philipsburg-maho-westbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "westbound",
+        "pickup_point_id": "boarding-area-senna-drive-bush-road",
+        "name": "Bush Road near Senna Drive / Cost U Less roadside area",
+        "landmark": "Recommended boarding area — Bush Road",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Bush Road near Senna Drive / Cost U Less roadside area",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 2,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.0784, 18.0360]
+        "coordinates": [
+          -63.06316192582758,
+          18.034736844105556
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-westbound-pickup-simpson-bay",
-        "name": "Simpson Bay Westbound Demo Pickup",
-        "landmark": "Lagoon road area",
-        "side_of_road": "lagoon_side",
-        "boarding_landmark": "beside the lagoon road area",
-        "boarding_instructions": "Wait on the lagoon side of the road near the marked pickup area.",
-        "safety_note": "Do not wait across the road from the pickup area.",
-        "route_ids": ["demo-philipsburg-maho-westbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "westbound",
+        "pickup_point_id": "boarding-area-carrefour-bush-road",
+        "name": "Bush Road near Carrefour Market roadside area",
+        "landmark": "Recommended boarding area — Bush Road",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Bush Road near Carrefour Market roadside area",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 3,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.1055, 18.0416]
+        "coordinates": [
+          -63.06398343413065,
+          18.035110630839707
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-westbound-pickup-maho",
-        "name": "Maho Westbound Demo Pickup",
-        "landmark": "Airport road area",
-        "route_ids": ["demo-philipsburg-maho-westbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "westbound",
+        "pickup_point_id": "boarding-area-cole-bay-substation-junction",
+        "name": "Cole Bay substation / Midas Roundabout road-junction area",
+        "landmark": "Recommended boarding area — Cole Bay",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Cole Bay substation / Midas Roundabout road-junction area",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 4,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.1267, 18.0391]
+        "coordinates": [
+          -63.0791,
+          18.0319
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-eastbound-pickup-maho",
-        "name": "Maho Eastbound Demo Pickup",
-        "landmark": "Airport road area",
-        "route_ids": ["demo-maho-philipsburg-eastbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "eastbound",
+        "pickup_point_id": "boarding-area-welfare-road-royal-palm",
+        "name": "Welfare Road near Simpson Bay Bridge / Royal Palm roadside area",
+        "landmark": "Recommended boarding area — Simpson Bay",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Welfare Road near Simpson Bay Bridge / Royal Palm roadside area",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 5,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.1267, 18.0391]
+        "coordinates": [
+          -63.09353,
+          18.035005
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-eastbound-pickup-simpson-bay",
-        "name": "Simpson Bay Eastbound Demo Pickup",
-        "landmark": "Lagoon road area",
-        "route_ids": ["demo-maho-philipsburg-eastbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "eastbound",
+        "pickup_point_id": "boarding-area-sxm-airport-roadside",
+        "name": "Princess Juliana International Airport roadside point",
+        "landmark": "Recommended boarding area — Airport",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Princess Juliana International Airport roadside point",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 6,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.1055, 18.0416]
+        "coordinates": [
+          -63.11354482967705,
+          18.04488604160671
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-eastbound-pickup-cole-bay",
-        "name": "Cole Bay Eastbound Demo Pickup",
-        "landmark": "Causeway approach",
-        "route_ids": ["demo-maho-philipsburg-eastbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "eastbound",
+        "pickup_point_id": "boarding-area-maho-village-roadside",
+        "name": "Maho Village roadside point",
+        "landmark": "Recommended boarding area — Maho",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Maho Village roadside point",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 7,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.0784, 18.0360]
+        "coordinates": [
+          -63.12491584591938,
+          18.04668925063219
+        ]
       }
     },
     {
       "type": "Feature",
       "properties": {
-        "pickup_point_id": "demo-eastbound-pickup-philipsburg",
-        "name": "Philipsburg Eastbound Demo Pickup",
-        "landmark": "Boardwalk area",
-        "route_ids": ["demo-maho-philipsburg-eastbound"],
-        "route_group_ids": ["demo-philipsburg-maho"],
-        "direction": "eastbound",
+        "pickup_point_id": "boarding-area-mullet-bay-route-endpoint",
+        "name": "Mullet Bay route endpoint",
+        "landmark": "Recommended boarding area — Mullet Bay",
+        "side_of_road": "unknown",
+        "boarding_landmark": "Board near Mullet Bay route endpoint",
+        "boarding_instructions": "Recommended boarding area only. Confirm the destination sign and boarding location with the driver.",
+        "safety_note": "Roadside safety, crossing conditions and exact boarding side are pending field verification.",
+        "direction": "outbound",
+        "route_ids": [
+          "provisional-philipsburg-maho-outbound"
+        ],
+        "route_group_ids": [
+          "provisional-philipsburg-maho"
+        ],
         "is_official_stop": false,
         "is_accessible": false,
-        "active": true
+        "active": true,
+        "sequence": 8,
+        "verification_status": "provisional"
       },
       "geometry": {
         "type": "Point",
-        "coordinates": [-63.0458, 18.0262]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-transfer-cole-bay-northbound-departure",
-        "name": "Cole Bay Northbound Transfer Demo Pickup",
-        "landmark": "Explicit demo transfer departure point",
-        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "northbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0777, 18.0364]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-northbound-pickup-middle-region",
-        "name": "Middle Region Northbound Demo Pickup",
-        "landmark": "Demo-only midpoint",
-        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "northbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0618, 18.0410]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-northbound-pickup-dutch-quarter",
-        "name": "Dutch Quarter Northbound Demo Pickup",
-        "landmark": "Demo destination area",
-        "route_ids": ["demo-cole-bay-dutch-quarter-northbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "northbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0485, 18.0442]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-southbound-pickup-dutch-quarter",
-        "name": "Dutch Quarter Southbound Demo Pickup",
-        "landmark": "Demo origin area",
-        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "southbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0485, 18.0442]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-southbound-pickup-middle-region",
-        "name": "Middle Region Southbound Demo Pickup",
-        "landmark": "Demo-only midpoint",
-        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "southbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0618, 18.0410]
-      }
-    },
-    {
-      "type": "Feature",
-      "properties": {
-        "pickup_point_id": "demo-transfer-cole-bay-southbound-arrival",
-        "name": "Cole Bay Southbound Transfer Demo Pickup",
-        "landmark": "Explicit demo transfer arrival point",
-        "route_ids": ["demo-dutch-quarter-cole-bay-southbound"],
-        "route_group_ids": ["demo-cole-bay-dutch-quarter"],
-        "direction": "southbound",
-        "is_official_stop": false,
-        "is_accessible": false,
-        "active": true
-      },
-      "geometry": {
-        "type": "Point",
-        "coordinates": [-63.0777, 18.0364]
+        "coordinates": [
+          -63.12888,
+          18.048757
+        ]
       }
     }
   ]
