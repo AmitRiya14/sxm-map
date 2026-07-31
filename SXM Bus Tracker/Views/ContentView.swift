@@ -45,11 +45,12 @@ struct ContentView: View {
                        selectedRouteIDs: viewModel.selectedRouteIDs,
                        selectedVehicleID: viewModel.selectedVehicle?.id,
                        followsSelectedVehicle: viewModel.isFollowingSelectedVehicle,
-                       recommendedPickupPoint: viewModel.recommendedPickupPoint,
-                       transferPoint: viewModel.transferPoint,
-                       busJourneyCoordinates: viewModel.activeBusJourneyCoordinates,
-                       walkingRoute: viewModel.displayedWalkingRoute,
-                       destinationWalkingRoute: viewModel.walkingRouteFromBusToDestination,
+                       recommendedPickupPoint: viewModel.displayedRecommendedPickupPoint,
+                       transferPoint: viewModel.displayedTransferPoint,
+                       busJourneySegments: viewModel.displayedBusJourneySegments,
+                       walkingRoute: viewModel.isRouteRecommendationsPresented ? nil : viewModel.displayedWalkingRoute,
+                       destinationWalkingRoute: viewModel.isRouteRecommendationsPresented ? nil : viewModel.walkingRouteFromBusToDestination,
+                       previewWalkingRoutes: viewModel.previewWalkingRoutes,
                        destinationCoordinate: viewModel.selectedDestination?.coordinate,
                        walkingRouteProgress: viewModel.displayedWalkingProgress,
                        walkingRouteOriginCoordinate: viewModel.walkingRouteOriginCoordinate,
@@ -57,6 +58,7 @@ struct ContentView: View {
                        isAdjustingWalkingStart: viewModel.isAdjustingWalkingStart,
                        centerOnUserRequestID: viewModel.centerOnUserRequestID,
                        fitTripRequestID: viewModel.fitTripRequestID,
+                       isReviewingRouteOptions: viewModel.isRouteRecommendationsPresented,
                        passengerLocation: passengerLocationManager.latestReliableLocation)
                 .edgesIgnoringSafeArea(.all)
 
@@ -281,8 +283,15 @@ struct ContentView: View {
         .sheet(item: $viewModel.selectedPlaceSearchResult) { place in
             PlaceDetailsSheet(place: place, onPlanTrip: { viewModel.planTrip(to: place) })
         }
-        .sheet(isPresented: $viewModel.isRouteRecommendationsPresented) {
+        .sheet(
+            isPresented: $viewModel.isRouteRecommendationsPresented,
+            onDismiss: viewModel.endRoutePreview
+        ) {
             RouteRecommendationView(viewModel: viewModel)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(24)
         }
         .sheet(isPresented: $isShowingJourneyDetail) {
             JourneyDetailView(viewModel: viewModel)

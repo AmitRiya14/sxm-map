@@ -419,7 +419,7 @@
 				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
 				INFOPLIST_KEY_NSLocationAlwaysUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is used to find nearby routes and recommended pickup areas. While you are operating an active trip, your location is shared so passengers can view the participating bus.";
-				INFOPLIST_KEY_SXMLIVEBUS_API_BASE_URL = "http://192.168.1.11:8000";
+				INFOPLIST_KEY_SXMLIVEBUS_API_BASE_URL = "http://192.168.1.17:8000";
 				INFOPLIST_KEY_SXMLIVEBUS_APP_ENV = localDevelopment;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;

@@ -895,6 +895,65 @@ struct SXM_Bus_TrackerTests {
         #expect(viewModel.transferPoint == nil)
     }
 
+    @Test @MainActor func selectingDestinationPreviewsWithoutStartingJourney() throws {
+        let viewModel = MapViewModel()
+        viewModel.clearJourney()
+        let destination = try #require(viewModel.destinationCatalog.destination(matching: "Maho"))
+        viewModel.updateNearestPickupPoint(
+            passengerLocation: CLLocation(latitude: 18.0262, longitude: -63.0458)
+        )
+
+        viewModel.selectDestination(destination)
+
+        let preview = try #require(viewModel.previewedRecommendation)
+        #expect(viewModel.isRouteRecommendationsPresented)
+        #expect(viewModel.selectedRecommendation == nil)
+        #expect(viewModel.activePassengerJourney == nil)
+        #expect(viewModel.selectedRouteIDs == preview.legs.map(\.routeID))
+        #expect(!viewModel.displayedBusJourneySegments.isEmpty)
+        #expect(!viewModel.previewWalkingRoutes.isEmpty)
+    }
+
+    @Test @MainActor func startingPreviewCommitsPassengerJourney() throws {
+        let viewModel = MapViewModel()
+        viewModel.clearJourney()
+        let destination = try #require(viewModel.destinationCatalog.destination(matching: "Maho"))
+        viewModel.updateNearestPickupPoint(
+            passengerLocation: CLLocation(latitude: 18.0262, longitude: -63.0458)
+        )
+        viewModel.selectDestination(destination)
+        let preview = try #require(viewModel.previewedRecommendation)
+
+        viewModel.selectRecommendation(preview)
+
+        #expect(viewModel.previewedRecommendation == nil)
+        #expect(viewModel.selectedRecommendation?.id == preview.id)
+        #expect(viewModel.activePassengerJourney != nil)
+        #expect(!viewModel.isRouteRecommendationsPresented)
+    }
+
+    @Test @MainActor func routeOptionSummaryIncludesWalkingAndRidingTime() throws {
+        let viewModel = MapViewModel()
+        viewModel.clearJourney()
+        let destination = try #require(viewModel.destinationCatalog.destination(matching: "Maho"))
+        viewModel.updateNearestPickupPoint(
+            passengerLocation: CLLocation(latitude: 18.0262, longitude: -63.0458)
+        )
+        viewModel.selectDestination(destination)
+        let recommendation = try #require(viewModel.routeRecommendations.first)
+
+        let summary = viewModel.routeOptionSummary(
+            for: recommendation,
+            now: Date(timeIntervalSince1970: 1_000)
+        )
+
+        #expect(summary.totalDurationSeconds >= 60)
+        #expect(summary.accessWalkingDurationSeconds >= 0)
+        #expect(summary.ridingDurationSeconds > 0)
+        #expect(summary.arrivalDate > summary.departureDate)
+        #expect(summary.isApproximate)
+    }
+
     @Test @MainActor func activatingSecondLegUpdatesActiveRouteState() throws {
         let viewModel = MapViewModel()
         let destination = try #require(viewModel.destinationCatalog.destination(matching: "Dutch Quarter"))

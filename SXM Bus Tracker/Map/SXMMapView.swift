@@ -15,9 +15,10 @@ struct SXMMapView: UIViewRepresentable {
     let followsSelectedVehicle: Bool
     let recommendedPickupPoint: PickupPoint?
     let transferPoint: PickupPoint?
-    let busJourneyCoordinates: [CLLocationCoordinate2D]
+    let busJourneySegments: [[CLLocationCoordinate2D]]
     let walkingRoute: WalkingRoute?
     let destinationWalkingRoute: WalkingRoute?
+    let previewWalkingRoutes: [WalkingRoute]
     let destinationCoordinate: CLLocationCoordinate2D?
     let walkingRouteProgress: WalkingRouteProgress?
     let walkingRouteOriginCoordinate: CLLocationCoordinate2D?
@@ -25,6 +26,7 @@ struct SXMMapView: UIViewRepresentable {
     let isAdjustingWalkingStart: Bool
     let centerOnUserRequestID: UUID?
     let fitTripRequestID: UUID?
+    let isReviewingRouteOptions: Bool
     let passengerLocation: CLLocation?
 
     func makeCoordinator() -> Coordinator {
@@ -72,6 +74,7 @@ struct SXMMapView: UIViewRepresentable {
         context.coordinator.applyBusJourneySegmentIfNeeded(on: style)
         context.coordinator.applyWalkingRouteIfNeeded(on: style)
         context.coordinator.applyDestinationWalkingRouteIfNeeded(on: style)
+        context.coordinator.applyPreviewWalkingRoutesIfNeeded(on: style)
         context.coordinator.applyDestinationMarkerIfNeeded(on: style)
         context.coordinator.applyWalkingStartIfNeeded(on: style)
         context.coordinator.applyUserLocationLabelIfNeeded(on: style)
@@ -105,6 +108,7 @@ struct SXMMapView: UIViewRepresentable {
         private var lastBusJourneySegmentKey: String?
         private var lastWalkingRouteKey: String?
         private var lastDestinationWalkingRouteKey: String?
+        private var lastPreviewWalkingRoutesKey: String?
         private var lastDestinationMarkerKey: String?
         private var lastWalkingStartKey: String?
         private var lastUserLocationLabelKey: String?
@@ -137,6 +141,7 @@ struct SXMMapView: UIViewRepresentable {
             applyBusJourneySegmentIfNeeded(on: style)
             applyWalkingRouteIfNeeded(on: style)
             applyDestinationWalkingRouteIfNeeded(on: style)
+            applyPreviewWalkingRoutesIfNeeded(on: style)
             applyDestinationMarkerIfNeeded(on: style)
             applyWalkingStartIfNeeded(on: style)
             applyUserLocationLabelIfNeeded(on: style)
@@ -245,9 +250,13 @@ struct SXMMapView: UIViewRepresentable {
         }
 
         func applyBusJourneySegmentIfNeeded(on style: MLNStyle) {
-            let key = parent.busJourneyCoordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+            let key = parent.busJourneySegments
+                .map { segment in
+                    segment.map { "\($0.latitude),\($0.longitude)" }.joined(separator: ";")
+                }
+                .joined(separator: "#")
             guard key != lastBusJourneySegmentKey else { return }
-            BusJourneySegmentLayerManager.addOrUpdate(parent.busJourneyCoordinates, on: style)
+            BusJourneySegmentLayerManager.addOrUpdate(parent.busJourneySegments, on: style)
             lastBusJourneySegmentKey = key
         }
 
@@ -266,6 +275,17 @@ struct SXMMapView: UIViewRepresentable {
             guard key != lastDestinationWalkingRouteKey else { return }
             DestinationWalkingRouteLayerManager.update(parent.destinationWalkingRoute, on: style)
             lastDestinationWalkingRouteKey = key
+        }
+
+        func applyPreviewWalkingRoutesIfNeeded(on style: MLNStyle) {
+            let key = parent.previewWalkingRoutes
+                .map { route in
+                    route.coordinates.map { "\($0.latitude),\($0.longitude)" }.joined(separator: "|")
+                }
+                .joined(separator: "#")
+            guard key != lastPreviewWalkingRoutesKey else { return }
+            DestinationWalkingRouteLayerManager.updatePreview(parent.previewWalkingRoutes, on: style)
+            lastPreviewWalkingRoutesKey = key
         }
 
         func applyDestinationMarkerIfNeeded(on style: MLNStyle) {
@@ -329,8 +349,10 @@ struct SXMMapView: UIViewRepresentable {
             lastRouteHighlightKey = nil
             lastPickupFilterKey = nil
             lastRecommendedPickupKey = nil
+            lastBusJourneySegmentKey = nil
             lastWalkingRouteKey = nil
             lastDestinationWalkingRouteKey = nil
+            lastPreviewWalkingRoutesKey = nil
             lastDestinationMarkerKey = nil
             lastWalkingStartKey = nil
             lastUserLocationLabelKey = nil
@@ -444,6 +466,26 @@ struct SXMMapView: UIViewRepresentable {
 
             lastHandledFitTripRequestID = requestID
 
+            if parent.isReviewingRouteOptions {
+                var previewCoordinates: [CLLocationCoordinate2D] = []
+                if let passengerCoordinate = parent.passengerLocation?.coordinate,
+                   CLLocationCoordinate2DIsValid(passengerCoordinate) {
+                    previewCoordinates.append(passengerCoordinate)
+                }
+                previewCoordinates.append(contentsOf: parent.previewWalkingRoutes.flatMap(\.coordinates))
+                previewCoordinates.append(contentsOf: parent.busJourneySegments.flatMap { $0 })
+                if let destinationCoordinate = parent.destinationCoordinate,
+                   CLLocationCoordinate2DIsValid(destinationCoordinate) {
+                    previewCoordinates.append(destinationCoordinate)
+                }
+                if previewCoordinates.count >= 2 {
+                    fitMap(mapView, to: previewCoordinates)
+                } else if let coordinate = previewCoordinates.first {
+                    mapView.setCenter(coordinate, zoomLevel: 14.5, animated: true)
+                }
+                return
+            }
+
             if parent.recommendedPickupPoint == nil,
                let selectedRouteID = parent.selectedRouteID,
                let routeCoordinates = parent.viewModel.routeGeometries[selectedRouteID]?.coordinates,
@@ -499,7 +541,12 @@ struct SXMMapView: UIViewRepresentable {
             let bounds = MLNCoordinateBounds(sw: southwest, ne: northeast)
             mapView.setVisibleCoordinateBounds(
                 bounds,
-                edgePadding: UIEdgeInsets(top: 110, left: 36, bottom: 180, right: 36),
+                edgePadding: UIEdgeInsets(
+                    top: 110,
+                    left: 36,
+                    bottom: parent.isReviewingRouteOptions ? 360 : 180,
+                    right: 36
+                ),
                 animated: true,
                 completionHandler: nil
             )

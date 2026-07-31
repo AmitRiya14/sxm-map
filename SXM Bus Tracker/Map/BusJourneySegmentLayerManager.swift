@@ -9,30 +9,44 @@ struct BusJourneySegmentLayerManager {
     private static let endpointSourceIdentifier = "sxm-bus-journey-endpoints-source"
     private static let endpointLayerIdentifier = "sxm-bus-journey-endpoints"
 
-    static func addOrUpdate(_ coordinates: [CLLocationCoordinate2D], on style: MLNStyle) {
+    static func addOrUpdate(_ segments: [[CLLocationCoordinate2D]], on style: MLNStyle) {
         let source = shapeSource(identifier: sourceIdentifier, style: style)
         let endpointSource = shapeSource(identifier: endpointSourceIdentifier, style: style)
         addLayersIfNeeded(lineSource: source, endpointSource: endpointSource, style: style)
 
-        guard coordinates.count >= 2 else {
-            source.shape = MLNShapeCollectionFeature(shapes: [])
-            endpointSource.shape = MLNShapeCollectionFeature(shapes: [])
+        let validSegments = segments
+            .map { $0.filter(CLLocationCoordinate2DIsValid) }
+            .filter { $0.count >= 2 }
+        guard !validSegments.isEmpty else {
+            source.shape = nil
+            endpointSource.shape = nil
             return
         }
 
-        var validCoordinates = coordinates.filter(CLLocationCoordinate2DIsValid)
-        guard validCoordinates.count >= 2 else { return }
-        source.shape = MLNPolylineFeature(coordinates: &validCoordinates, count: UInt(validCoordinates.count))
-        let boarding = MLNPointFeature()
-        boarding.coordinate = validCoordinates[0]
-        let exit = MLNPointFeature()
-        exit.coordinate = validCoordinates[validCoordinates.count - 1]
-        endpointSource.shape = MLNShapeCollectionFeature(shapes: [boarding, exit])
+        let polylines: [MLNPolyline] = validSegments.map { coordinates in
+            var mutableCoordinates = coordinates
+            return MLNPolyline(
+                coordinates: &mutableCoordinates,
+                count: UInt(mutableCoordinates.count)
+            )
+        }
+        source.shape = polylines.count == 1
+            ? polylines[0]
+            : MLNMultiPolyline(polylines: polylines)
+
+        let endpoints: [MLNPointFeature] = validSegments.flatMap { coordinates in
+            let boarding = MLNPointFeature()
+            boarding.coordinate = coordinates[0]
+            let exit = MLNPointFeature()
+            exit.coordinate = coordinates[coordinates.count - 1]
+            return [boarding, exit]
+        }
+        endpointSource.shape = MLNShapeCollectionFeature(shapes: endpoints)
     }
 
     private static func shapeSource(identifier: String, style: MLNStyle) -> MLNShapeSource {
         if let source = style.source(withIdentifier: identifier) as? MLNShapeSource { return source }
-        let source = MLNShapeSource(identifier: identifier, shape: MLNShapeCollectionFeature(shapes: []), options: nil)
+        let source = MLNShapeSource(identifier: identifier, shape: nil, options: nil)
         style.addSource(source)
         return source
     }

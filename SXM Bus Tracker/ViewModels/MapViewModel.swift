@@ -3,6 +3,11 @@ import Combine
 import CoreLocation
 import MapKit
 
+private struct PreviewWalkingRequest {
+    let origin: CLLocationCoordinate2D
+    let destination: PickupPoint
+}
+
 @MainActor
 final class MapViewModel: ObservableObject {
     @Published var selectedPickupPoint: PickupPoint? {
@@ -40,6 +45,10 @@ final class MapViewModel: ObservableObject {
     @Published var isRouteRecommendationsPresented = false
     @Published private(set) var routeRecommendations: [RouteRecommendation] = []
     @Published var selectedRecommendation: RouteRecommendation?
+    @Published private(set) var previewedRecommendation: RouteRecommendation?
+    @Published private(set) var previewWalkingRoutes: [WalkingRoute] = []
+    @Published private(set) var isPreparingRoutePreview = false
+    @Published private(set) var isPreviewingWalkingOnly = false
     @Published private(set) var activeJourneyLegIndex = 1
     @Published private(set) var recommendedPickupPoint: PickupPoint?
     @Published private(set) var transferPoint: PickupPoint?
@@ -91,6 +100,7 @@ final class MapViewModel: ObservableObject {
     private var walkingDirectionsProvider: WalkingDirectionsProviding
     private var walkingRouteRequestTask: Task<Void, Never>?
     private var destinationWalkingRouteRequestTask: Task<Void, Never>?
+    private var previewWalkingRouteRequestTask: Task<Void, Never>?
     private var lastWalkingRouteRequestPickupID: String?
     private var lastWalkingRouteRequestLocation: CLLocation?
     private var lastWalkingRouteRequestOrigin: CLLocationCoordinate2D?
@@ -113,10 +123,24 @@ final class MapViewModel: ObservableObject {
     private let walkingStartedProgressThresholdMetres: CLLocationDistance = 15
 
     var selectedRouteID: String? {
-        selectedRoute?.routeID
+        if isRouteRecommendationsPresented,
+           !isPreviewingWalkingOnly,
+           let previewedRecommendation {
+            return previewedRecommendation.legs.first?.routeID
+        }
+        return selectedRoute?.routeID
     }
 
     var selectedRouteIDs: [String] {
+        if isRouteRecommendationsPresented {
+            if isPreviewingWalkingOnly {
+                return []
+            }
+            if let previewedRecommendation {
+                return previewedRecommendation.legs.map(\.routeID)
+            }
+        }
+
         if let selectedRecommendation {
             return selectedRecommendation.legs.map(\.routeID)
         }
@@ -139,14 +163,48 @@ final class MapViewModel: ObservableObject {
     var displayedWalkingRoute: WalkingRoute? { activeWalkingOnlyDestination == nil ? walkingRouteToPickup : walkingOnlyRoute }
     var displayedWalkingProgress: WalkingRouteProgress? { activeWalkingOnlyDestination == nil ? walkingRouteProgress : walkingOnlyProgress }
 
+    var displayedRecommendedPickupPoint: PickupPoint? {
+        if isRouteRecommendationsPresented, !isPreviewingWalkingOnly {
+            return previewedRecommendation?.recommendedBoardingPickupPoint
+        }
+        return recommendedPickupPoint
+    }
+
+    var displayedTransferPoint: PickupPoint? {
+        if isRouteRecommendationsPresented, !isPreviewingWalkingOnly {
+            return previewedRecommendation?.transferArrivalPickupPoint
+        }
+        return transferPoint
+    }
+
     var activeJourneyLeg: RouteRecommendationLeg? {
         selectedRecommendation?.legs.first { $0.legIndex == activeJourneyLegIndex }
             ?? selectedRecommendation?.legs.first
     }
 
     var activeBusJourneyCoordinates: [CLLocationCoordinate2D] {
-        guard let leg = activeJourneyLeg,
-              let exit = leg.exitPickupPoint,
+        guard let leg = activeJourneyLeg else {
+            return []
+        }
+        return busJourneyCoordinates(for: leg)
+    }
+
+    var displayedBusJourneySegments: [[CLLocationCoordinate2D]] {
+        if isRouteRecommendationsPresented {
+            guard !isPreviewingWalkingOnly, let previewedRecommendation else {
+                return []
+            }
+            return previewedRecommendation.legs
+                .map(busJourneyCoordinates(for:))
+                .filter { $0.count >= 2 }
+        }
+
+        let coordinates = activeBusJourneyCoordinates
+        return coordinates.count >= 2 ? [coordinates] : []
+    }
+
+    private func busJourneyCoordinates(for leg: RouteRecommendationLeg) -> [CLLocationCoordinate2D] {
+        guard let exit = leg.exitPickupPoint,
               let geometry = routeGeometries[leg.routeID],
               let start = RouteDistanceCalculator.project(
                 coordinate: CLLocationCoordinate2D(latitude: leg.boardingPickupPoint.latitude, longitude: leg.boardingPickupPoint.longitude),
@@ -424,11 +482,23 @@ final class MapViewModel: ObservableObject {
         calculateRecommendations()
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
+        ensureRecommendationPreview()
         placeCameraRequestID = UUID()
+    }
+
+    func previewWalkingOnlyOption() {
+        guard let walkingOnlyRoute else { return }
+        previewWalkingRouteRequestTask?.cancel()
+        previewedRecommendation = nil
+        previewWalkingRoutes = [walkingOnlyRoute]
+        isPreparingRoutePreview = false
+        isPreviewingWalkingOnly = true
+        fitTripRequestID = UUID()
     }
 
     func selectWalkingOnlyOption() {
         guard let selectedDestination, walkingOnlyRoute != nil else { return }
+        clearRoutePreview()
         activeWalkingOnlyDestination = selectedDestination
         selectedRecommendation = nil; activePassengerJourney = nil; selectedRoute = nil; recommendedPickupPoint = nil
         isRouteRecommendationsPresented = false; tripSelectionState = .activeTrip
@@ -437,6 +507,7 @@ final class MapViewModel: ObservableObject {
 
     func cancelWalkingOnlyTrip() {
         clearPlaceSearch()
+        clearRoutePreview()
         activeWalkingOnlyDestination = nil; walkingOnlyRoute = nil; walkingOnlyProgress = nil; selectedDestination = nil; walkingRouteFromBusToDestination = nil; tripSelectionState = .none
     }
 
@@ -470,9 +541,13 @@ final class MapViewModel: ObservableObject {
         recordRecentDestination(destination)
         destinationSearchText = ""
         isDestinationSearchPresented = false
+        activeWalkingOnlyDestination = nil
+        walkingRouteFromBusToDestination = nil
+        prepareWalkingOnlyRoute(to: destination)
         calculateRecommendations()
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
+        ensureRecommendationPreview()
     }
 
     func toggleFavoriteDestination(_ destination: Destination) {
@@ -542,9 +617,30 @@ final class MapViewModel: ObservableObject {
         recommendationErrorMessage = response.emptyStateMessage
         lastRecommendationLocation = latestPassengerLocation
         lastRecommendationVehicleSignature = recommendationVehicleSignature
+        if isRouteRecommendationsPresented {
+            ensureRecommendationPreview()
+        }
+    }
+
+    func previewRecommendation(_ recommendation: RouteRecommendation) {
+        guard routeRecommendations.contains(where: { $0.id == recommendation.id }) else {
+            return
+        }
+        isPreviewingWalkingOnly = false
+        previewedRecommendation = recommendation
+        preparePreviewWalkingRoutes(for: recommendation)
+        fitTripRequestID = UUID()
+    }
+
+    func endRoutePreview() {
+        clearRoutePreview()
+        if hasActiveTrip {
+            fitTripRequestID = UUID()
+        }
     }
 
     func selectRecommendation(_ recommendation: RouteRecommendation) {
+        clearRoutePreview()
         activeWalkingOnlyDestination = nil
         selectedRecommendation = recommendation
         activeJourneyLegIndex = 1
@@ -557,6 +653,138 @@ final class MapViewModel: ObservableObject {
         refreshWalkingRouteToPickup()
         refreshDestinationWalkingRoute(for: recommendation)
         fitTripRequestID = UUID()
+    }
+
+    func routeOptionSummary(
+        for recommendation: RouteRecommendation,
+        now: Date = Date()
+    ) -> TransitRouteOptionSummary {
+        let walkingSpeedMetresPerSecond = 1.25
+        let ridingSpeedMetresPerSecond = max(1, AppConfiguration.current.defaultETASpeedMetresPerSecond)
+        let accessDistance = max(0, recommendation.walkingDistanceMetres ?? 0)
+        let transferDistance = max(0, recommendation.transferWalkingDistanceMetres ?? 0)
+        let egressDistance: CLLocationDistance = {
+            guard let exit = recommendation.legs.last?.exitPickupPoint,
+                  let destination = recommendation.destination.coordinate else {
+                return 0
+            }
+            return CLLocation(latitude: exit.latitude, longitude: exit.longitude)
+                .distance(from: CLLocation(latitude: destination.latitude, longitude: destination.longitude))
+        }()
+        let accessDuration = accessDistance / walkingSpeedMetresPerSecond
+        let transferWalkingDuration = transferDistance / walkingSpeedMetresPerSecond
+        let egressDuration = egressDistance / walkingSpeedMetresPerSecond
+        let ridingDuration = recommendation.legs.reduce(0) { result, leg in
+            result + (WalkingRouteProgressEngine.routeLength(busJourneyCoordinates(for: leg)) / ridingSpeedMetresPerSecond)
+        }
+        let waitingDuration = recommendation.legs.first?.nearestVehicleETA?.estimatedSeconds
+        let transferBuffer = TimeInterval((recommendation.transfer?.minimumTransferMinutes ?? 0) * 60)
+        let totalDuration = accessDuration
+            + (waitingDuration ?? 0)
+            + ridingDuration
+            + max(transferWalkingDuration, transferBuffer)
+            + egressDuration
+
+        return TransitRouteOptionSummary(
+            totalDurationSeconds: max(60, totalDuration),
+            accessWalkingDurationSeconds: accessDuration,
+            transferWalkingDurationSeconds: transferWalkingDuration,
+            egressWalkingDurationSeconds: egressDuration,
+            waitingDurationSeconds: waitingDuration,
+            ridingDurationSeconds: ridingDuration,
+            totalWalkingDistanceMetres: accessDistance + transferDistance + egressDistance,
+            departureDate: now,
+            arrivalDate: now.addingTimeInterval(max(60, totalDuration)),
+            isApproximate: true
+        )
+    }
+
+    private func ensureRecommendationPreview() {
+        guard isRouteRecommendationsPresented, !routeRecommendations.isEmpty else {
+            clearRoutePreview()
+            return
+        }
+        let preferredID = previewedRecommendation?.id ?? selectedRecommendation?.id
+        let recommendation = preferredID.flatMap { id in
+            routeRecommendations.first { $0.id == id }
+        } ?? routeRecommendations[0]
+        if previewedRecommendation != recommendation || isPreviewingWalkingOnly {
+            previewRecommendation(recommendation)
+        }
+    }
+
+    private func preparePreviewWalkingRoutes(for recommendation: RouteRecommendation) {
+        previewWalkingRouteRequestTask?.cancel()
+        let requests = previewWalkingRequests(for: recommendation)
+        previewWalkingRoutes = requests.map {
+            WalkingDirectionsFactory.fallbackRoute(from: $0.origin, to: $0.destination)
+        }
+        guard !requests.isEmpty else {
+            isPreparingRoutePreview = false
+            return
+        }
+
+        isPreparingRoutePreview = true
+        let recommendationID = recommendation.id
+        previewWalkingRouteRequestTask = Task { [weak self, walkingDirectionsProvider] in
+            var resolvedRoutes: [WalkingRoute] = []
+            for request in requests {
+                guard !Task.isCancelled else { return }
+                let route = await walkingDirectionsProvider.walkingRoute(
+                    from: request.origin,
+                    to: request.destination
+                )
+                resolvedRoutes.append(route)
+            }
+            guard !Task.isCancelled,
+                  self?.previewedRecommendation?.id == recommendationID else {
+                return
+            }
+            self?.previewWalkingRoutes = resolvedRoutes
+            self?.isPreparingRoutePreview = false
+            self?.previewWalkingRouteRequestTask = nil
+        }
+    }
+
+    private func previewWalkingRequests(for recommendation: RouteRecommendation) -> [PreviewWalkingRequest] {
+        var requests: [PreviewWalkingRequest] = []
+
+        if let origin = latestPassengerLocation?.coordinate,
+           let firstPickup = recommendation.legs.first?.boardingPickupPoint {
+            requests.append(PreviewWalkingRequest(origin: origin, destination: firstPickup))
+        }
+
+        if let arrival = recommendation.transferArrivalPickupPoint,
+           let departure = recommendation.transferDeparturePickupPoint,
+           arrival.id != departure.id {
+            let origin = CLLocationCoordinate2D(latitude: arrival.latitude, longitude: arrival.longitude)
+            requests.append(PreviewWalkingRequest(origin: origin, destination: departure))
+        }
+
+        if let exit = recommendation.legs.last?.exitPickupPoint,
+           let destinationCoordinate = recommendation.destination.coordinate {
+            let origin = CLLocationCoordinate2D(latitude: exit.latitude, longitude: exit.longitude)
+            requests.append(
+                PreviewWalkingRequest(
+                    origin: origin,
+                    destination: syntheticPickup(
+                        at: destinationCoordinate,
+                        name: recommendation.destination.name
+                    )
+                )
+            )
+        }
+
+        return requests
+    }
+
+    private func clearRoutePreview() {
+        previewWalkingRouteRequestTask?.cancel()
+        previewWalkingRouteRequestTask = nil
+        previewedRecommendation = nil
+        previewWalkingRoutes = []
+        isPreparingRoutePreview = false
+        isPreviewingWalkingOnly = false
     }
 
     private func refreshDestinationWalkingRoute(for recommendation: RouteRecommendation) {
@@ -707,6 +935,7 @@ final class MapViewModel: ObservableObject {
 
     func clearTrip() {
         clearPlaceSearch()
+        clearRoutePreview()
         selectedDestination = nil
         selectedRecommendation = nil
         activeJourneyLegIndex = 1
@@ -745,6 +974,7 @@ final class MapViewModel: ObservableObject {
 
     private func clearTripStateKeepingManualRoute() {
         clearPlaceSearch()
+        clearRoutePreview()
         selectedDestination = nil
         selectedRecommendation = nil
         activeJourneyLegIndex = 1
@@ -838,6 +1068,25 @@ final class MapViewModel: ObservableObject {
         calculateRecommendations()
         isRouteRecommendationsPresented = true
         tripSelectionState = .reviewingRecommendations
+        ensureRecommendationPreview()
+    }
+
+    func refreshRouteOptions() {
+        guard let selectedDestination else { return }
+        prepareWalkingOnlyRoute(to: selectedDestination)
+        calculateRecommendations()
+        ensureRecommendationPreview()
+    }
+
+    func editTripDestination() {
+        clearRoutePreview()
+        isRouteRecommendationsPresented = false
+        tripSelectionState = .browsingDestinations
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.isDestinationSearchPresented = true
+        }
     }
 
     func refreshRecommendationIfNeeded(vehicleOnly: Bool = false) {

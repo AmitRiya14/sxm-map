@@ -37,11 +37,7 @@ struct RouteRecommendationService {
             pickupPoints: pickupPoints,
             liveVehicles: liveVehicles
         )
-        
-        if !directRecommendations.isEmpty {
-            return RouteRecommendationResponse(recommendations: directRecommendations.sorted(by: sortRecommendations), emptyStateMessage: nil)
-        }
-        
+
         let transferRecommendations = transferRecommendations(
             for: destination,
             passengerLocation: passengerLocation,
@@ -49,15 +45,18 @@ struct RouteRecommendationService {
             pickupPoints: pickupPoints,
             liveVehicles: liveVehicles
         )
-        
-        guard !transferRecommendations.isEmpty else {
+
+        let recommendations = (directRecommendations + transferRecommendations)
+            .sorted(by: sortRecommendations)
+
+        guard !recommendations.isEmpty else {
             return RouteRecommendationResponse(
                 recommendations: [],
                 emptyStateMessage: "No supported route is available in the required travel direction."
             )
         }
-        
-        return RouteRecommendationResponse(recommendations: transferRecommendations.sorted(by: sortRecommendations), emptyStateMessage: nil)
+
+        return RouteRecommendationResponse(recommendations: recommendations, emptyStateMessage: nil)
     }
     
     private func directRecommendations(

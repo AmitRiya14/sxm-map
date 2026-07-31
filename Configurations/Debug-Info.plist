@@ -42,7 +42,7 @@
 				<key>NSIncludesSubdomains</key>
 				<false/>
 			</dict>
-			<key>192.168.1.11</key>
+			<key>192.168.1.17</key>
 			<dict>
 				<key>NSExceptionAllowsInsecureHTTPLoads</key>
 				<true/>
@@ -54,7 +54,9 @@
 	<key>SXMLIVEBUS_APP_ENV</key>
 	<string>localDevelopment</string>
 	<key>SXMLIVEBUS_API_BASE_URL</key>
-	<string>http://192.168.1.11:8000</string>
+	<string>http://192.168.1.17:8000</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SXMLiveBus connects to the local development server while testing on your network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Your location is used to find nearby routes and recommended pickup areas. While you are operating an active trip, your location is shared so passengers can view the participating bus.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

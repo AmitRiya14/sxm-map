@@ -106,3 +106,16 @@ struct RouteRecommendationResponse: Equatable {
     let recommendations: [RouteRecommendation]
     let emptyStateMessage: String?
 }
+
+struct TransitRouteOptionSummary: Equatable {
+    let totalDurationSeconds: TimeInterval
+    let accessWalkingDurationSeconds: TimeInterval
+    let transferWalkingDurationSeconds: TimeInterval
+    let egressWalkingDurationSeconds: TimeInterval
+    let waitingDurationSeconds: TimeInterval?
+    let ridingDurationSeconds: TimeInterval
+    let totalWalkingDistanceMetres: CLLocationDistance
+    let departureDate: Date
+    let arrivalDate: Date
+    let isApproximate: Bool
+}
