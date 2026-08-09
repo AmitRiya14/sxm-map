@@ -9,18 +9,53 @@ private let defaultDemoDriverVehicles: [DriverVehicleAssignment] = [
 protocol DriverTripProviding {
     func fetchVehicles() async throws -> [DriverVehicleAssignment]
     func fetchRoutes() async throws -> [BusRoute]
+    func fetchAssignments() async throws -> [DriverRouteAssignment]
+    func acknowledgeAssignment(id: String) async throws -> DriverRouteAssignment
+    func acknowledgeAssignment(id: String, checks: DriverAssignmentAcknowledgementRequestDTO) async throws -> DriverRouteAssignment
+    func completePreTripCheck(assignmentID: String, check: DriverPreTripCheckRequestDTO) async throws -> DriverPreTripCheck
+    func fetchPreTripCheck(assignmentID: String) async throws -> DriverPreTripCheck?
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession?
     func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary)
     func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession
+    func startTrip(vehicleID: String, routeID: String, assignmentID: String?, driver: DriverProfile) async throws -> DriverTripSession
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO
     func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, reason: String?, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession
+    func pauseTrip(tripID: String, reason: String, driver: DriverProfile) async throws -> DriverTripSession
+    func resumeTrip(tripID: String, driver: DriverProfile) async throws -> DriverTripSession
+    func fetchRouteChangeRequests() async throws -> [DriverRouteChangeRequest]
+    func requestRouteChange(routeID: String, reason: String, note: String?) async throws -> DriverRouteChangeRequest
+    func reportRouteIssue(tripID: String?, routeID: String, category: String, description: String, latitude: Double?, longitude: Double?) async throws -> DriverRouteIssue
 }
 
 extension DriverTripProviding {
     func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary) {
         ([], .empty)
     }
+    func fetchAssignments() async throws -> [DriverRouteAssignment] { [] }
+    func acknowledgeAssignment(id: String) async throws -> DriverRouteAssignment { throw AuthenticationError.unauthorizedRoleAccess }
+    func acknowledgeAssignment(id: String, checks: DriverAssignmentAcknowledgementRequestDTO) async throws -> DriverRouteAssignment {
+        try await acknowledgeAssignment(id: id)
+    }
+    func completePreTripCheck(assignmentID: String, check: DriverPreTripCheckRequestDTO) async throws -> DriverPreTripCheck {
+        DriverPreTripCheck(id: UUID().uuidString, assignmentID: assignmentID, vehicleID: "demo", checks: [:], passed: true, notes: check.notes, completedAt: Date())
+    }
+    func fetchPreTripCheck(assignmentID: String) async throws -> DriverPreTripCheck? { nil }
+    func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
+        try await startTrip(vehicleID: vehicleID, routeID: routeID, assignmentID: nil, driver: driver)
+    }
+    func startTrip(vehicleID: String, routeID: String, assignmentID: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        try await startTrip(vehicleID: vehicleID, routeID: routeID, driver: driver)
+    }
+    func pauseTrip(tripID: String, reason: String, driver: DriverProfile) async throws -> DriverTripSession { throw AuthenticationError.unauthorizedRoleAccess }
+    func resumeTrip(tripID: String, driver: DriverProfile) async throws -> DriverTripSession { throw AuthenticationError.unauthorizedRoleAccess }
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, reason: String?, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        try await updateOperationalStatus(tripID: tripID, status: status, passengerNote: passengerNote, driver: driver)
+    }
+    func fetchRouteChangeRequests() async throws -> [DriverRouteChangeRequest] { [] }
+    func requestRouteChange(routeID: String, reason: String, note: String?) async throws -> DriverRouteChangeRequest { throw AuthenticationError.unauthorizedRoleAccess }
+    func reportRouteIssue(tripID: String?, routeID: String, category: String, description: String, latitude: Double?, longitude: Double?) async throws -> DriverRouteIssue { throw AuthenticationError.unauthorizedRoleAccess }
 }
 
 enum DriverTripServiceError: Error, LocalizedError, Equatable {
@@ -60,6 +95,34 @@ struct RESTDriverTripService: DriverTripProviding {
         let dtos: [DriverRouteDTO] = try await client.send(request(path: "routes"))
         return dtos.map(\.route)
     }
+
+    func fetchAssignments() async throws -> [DriverRouteAssignment] {
+        let dtos: [DriverAssignmentDTO] = try await client.send(request(path: "assignments/current"))
+        return dtos.map(\.assignment)
+    }
+
+    func acknowledgeAssignment(id: String) async throws -> DriverRouteAssignment {
+        let checks = DriverAssignmentAcknowledgementRequestDTO(
+            correctVehicle: true, correctRoute: true, correctDirection: true,
+            destinationSign: true, startingPoint: true, notesReviewed: true
+        )
+        return try await acknowledgeAssignment(id: id, checks: checks)
+    }
+
+    func acknowledgeAssignment(id: String, checks: DriverAssignmentAcknowledgementRequestDTO) async throws -> DriverRouteAssignment {
+        let dto: DriverAssignmentDTO = try await client.send(request(path: "assignments/\(id)/acknowledge", method: "POST", body: checks))
+        return dto.assignment
+    }
+
+    func completePreTripCheck(assignmentID: String, check: DriverPreTripCheckRequestDTO) async throws -> DriverPreTripCheck {
+        let dto: DriverPreTripCheckDTO = try await client.send(request(path: "assignments/\(assignmentID)/pre-trip-check", method: "POST", body: check))
+        return dto.check
+    }
+
+    func fetchPreTripCheck(assignmentID: String) async throws -> DriverPreTripCheck? {
+        let dto: DriverPreTripCheckDTO? = try await client.send(request(path: "assignments/\(assignmentID)/pre-trip-check"))
+        return dto?.check
+    }
     
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession? {
         let response: ActiveDriverTripResponseDTO = try await client.send(request(path: "active-trip"))
@@ -71,9 +134,20 @@ struct RESTDriverTripService: DriverTripProviding {
         return (response.trips.map { $0.session(driver: driver) }, response.summary.summary)
     }
     
-    func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
-        let body = StartDriverTripRequestDTO(vehicleID: vehicleID, routeID: routeID)
+    func startTrip(vehicleID: String, routeID: String, assignmentID: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        guard let assignmentID else { throw AuthenticationError.unauthorizedRoleAccess }
+        let body = StartDriverTripRequestDTO(assignmentID: assignmentID)
         let dto: DriverTripDTO = try await client.send(request(path: "trips/start", method: "POST", body: body))
+        return dto.session(driver: driver)
+    }
+
+    func pauseTrip(tripID: String, reason: String, driver: DriverProfile) async throws -> DriverTripSession {
+        let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/pause", method: "POST", body: PauseDriverTripRequestDTO(reason: reason)))
+        return dto.session(driver: driver)
+    }
+
+    func resumeTrip(tripID: String, driver: DriverProfile) async throws -> DriverTripSession {
+        let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/resume", method: "POST"))
         return dto.session(driver: driver)
     }
     
@@ -93,9 +167,30 @@ struct RESTDriverTripService: DriverTripProviding {
     }
     
     func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession {
-        let body = DriverOperationalStatusUpdateRequestDTO(status: status, passengerNote: passengerNote)
+        try await updateOperationalStatus(tripID: tripID, status: status, reason: nil, passengerNote: passengerNote, driver: driver)
+    }
+
+    func updateOperationalStatus(tripID: String, status: DriverOperationalStatus, reason: String?, passengerNote: String?, driver: DriverProfile) async throws -> DriverTripSession {
+        let body = DriverOperationalStatusUpdateRequestDTO(status: status, reason: reason, passengerNote: passengerNote)
         let dto: DriverTripDTO = try await client.send(request(path: "trips/\(tripID)/operational-status", method: "PATCH", body: body))
         return dto.session(driver: driver)
+    }
+
+    func fetchRouteChangeRequests() async throws -> [DriverRouteChangeRequest] {
+        let dtos: [DriverRouteChangeDTO] = try await client.send(request(path: "route-change-requests"))
+        return dtos.map(\.request)
+    }
+
+    func requestRouteChange(routeID: String, reason: String, note: String?) async throws -> DriverRouteChangeRequest {
+        let body = DriverRouteChangeCreateDTO(requestedRouteID: routeID, reason: reason, driverNote: note)
+        let dto: DriverRouteChangeDTO = try await client.send(request(path: "route-change-requests", method: "POST", body: body))
+        return dto.request
+    }
+
+    func reportRouteIssue(tripID: String?, routeID: String, category: String, description: String, latitude: Double?, longitude: Double?) async throws -> DriverRouteIssue {
+        let body = DriverRouteIssueCreateDTO(tripID: tripID, routeID: routeID, category: category, description: description, latitude: latitude, longitude: longitude)
+        let dto: DriverRouteIssueDTO = try await client.send(request(path: "route-issues", method: "POST", body: body))
+        return dto.issue
     }
     
     func endTrip(tripID: String, finalLocation: DriverLocationEventDTO?, driver: DriverProfile) async throws -> DriverTripSession {
@@ -154,14 +249,31 @@ final class LocalDemoDriverTripService: DriverTripProviding {
     private var tripHistory: [DriverTripSession] = []
     private let routes: [BusRoute]
     private let vehicles: [DriverVehicleAssignment]
+    private var demoAssignments: [DriverRouteAssignment]
     
     init(routes: [BusRoute] = RouteDataLoader.loadBundledRoutes().filter(\.isActive), vehicles: [DriverVehicleAssignment]? = nil) {
         self.routes = routes
         self.vehicles = vehicles ?? defaultDemoDriverVehicles
+        let vehicle = (vehicles ?? defaultDemoDriverVehicles).first!
+        let route = routes.first!
+        self.demoAssignments = [DriverRouteAssignment(
+            id: "demo-assignment-1", driverUserID: "demo-driver-1", driverDisplayName: "Demo Driver",
+            vehicle: vehicle, route: route, assignmentType: "regular", status: "scheduled",
+            effectiveFrom: .distantPast, effectiveUntil: nil, assignedAt: Date(), acknowledgedAt: Date(),
+            adminNotes: "Demo assignment"
+        )]
     }
     
     func fetchVehicles() async throws -> [DriverVehicleAssignment] { vehicles }
     func fetchRoutes() async throws -> [BusRoute] { routes }
+    func fetchAssignments() async throws -> [DriverRouteAssignment] { demoAssignments }
+    func acknowledgeAssignment(id: String) async throws -> DriverRouteAssignment {
+        guard let index = demoAssignments.firstIndex(where: { $0.id == id }) else { throw AuthenticationError.unauthorizedRoleAccess }
+        let current = demoAssignments[index]
+        let updated = DriverRouteAssignment(id: current.id, driverUserID: current.driverUserID, driverDisplayName: current.driverDisplayName, vehicle: current.vehicle, route: current.route, assignmentType: current.assignmentType, status: current.status, effectiveFrom: current.effectiveFrom, effectiveUntil: current.effectiveUntil, assignedAt: current.assignedAt, acknowledgedAt: Date(), adminNotes: current.adminNotes)
+        demoAssignments[index] = updated
+        return updated
+    }
     func fetchActiveTrip(driver: DriverProfile) async throws -> DriverTripSession? { activeTrip }
     func fetchTripHistory(driver: DriverProfile) async throws -> ([DriverTripSession], DriverShiftSummary) {
         let completed = tripHistory.filter { $0.endedAt != nil }
@@ -171,7 +283,7 @@ final class LocalDemoDriverTripService: DriverTripProviding {
         return (tripHistory, DriverShiftSummary(tripCount: tripHistory.count, completedTripCount: completed.count, totalServiceSeconds: seconds, lastTripEndedAt: completed.compactMap(\.endedAt).max()))
     }
     
-    func startTrip(vehicleID: String, routeID: String, driver: DriverProfile) async throws -> DriverTripSession {
+    func startTrip(vehicleID: String, routeID: String, assignmentID: String?, driver: DriverProfile) async throws -> DriverTripSession {
         guard activeTrip == nil,
               let vehicle = vehicles.first(where: { $0.id == vehicleID }),
               let route = routes.first(where: { $0.routeID == routeID }) else {
@@ -184,10 +296,24 @@ final class LocalDemoDriverTripService: DriverTripProviding {
             route: route,
             startedAt: Date(),
             endedAt: nil,
-            lastLocationAt: nil
+            lastLocationAt: nil,
+            assignmentID: assignmentID
         )
         activeTrip = session
         return session
+    }
+
+    func pauseTrip(tripID: String, reason: String, driver: DriverProfile) async throws -> DriverTripSession {
+        guard var trip = activeTrip else { throw AuthenticationError.sessionRestorationFailed }
+        trip.locationSharingStatus = "paused"; trip.pausedAt = Date(); trip.pauseReason = reason
+        activeTrip = trip; return trip
+    }
+
+    func resumeTrip(tripID: String, driver: DriverProfile) async throws -> DriverTripSession {
+        guard var trip = activeTrip else { throw AuthenticationError.sessionRestorationFailed }
+        if let pausedAt = trip.pausedAt { trip.totalPausedSeconds += Int(Date().timeIntervalSince(pausedAt)) }
+        trip.locationSharingStatus = "sharing"; trip.pausedAt = nil; trip.pauseReason = nil
+        activeTrip = trip; return trip
     }
     
     func uploadLocations(tripID: String, events: [DriverLocationEventDTO]) async throws -> DriverLocationUploadResponseDTO {

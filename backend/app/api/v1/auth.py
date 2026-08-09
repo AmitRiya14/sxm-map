@@ -37,9 +37,16 @@ def request_password_reset(
     db: DatabaseSession,
     settings: AppSettings,
 ) -> PasswordResetAcceptedResponse:
-    AuthService(db, settings).request_password_reset(request.email)
+    reset_token = AuthService(db, settings).request_password_reset(request.email)
+    development_reset_token = (
+        reset_token
+        if settings.environment in {"development", "test"}
+        and settings.password_reset_delivery_provider == "local_capture"
+        else None
+    )
     return PasswordResetAcceptedResponse(
-        message="If an eligible account exists, password-reset instructions will be sent."
+        message="If an eligible account exists, password-reset instructions will be sent.",
+        development_reset_token=development_reset_token,
     )
 
 

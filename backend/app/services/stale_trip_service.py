@@ -44,16 +44,24 @@ class StaleTripService:
 
     def eligible_stale_trips(self, *, now: datetime | None = None) -> list[DriverTrip]:
         now = now or datetime.now(timezone.utc)
-        trips = self.db.scalars(select(DriverTrip).where(DriverTrip.status == DriverTripStatus.active)).all()
+        trips = self.db.scalars(select(DriverTrip).where(
+            DriverTrip.status == DriverTripStatus.active,
+            DriverTrip.location_sharing_status == "sharing",
+        )).all()
         return [trip for trip in trips if self._is_auto_expire_eligible(trip, now)]
 
     def stale_trip_count(self, *, now: datetime | None = None) -> int:
         now = now or datetime.now(timezone.utc)
         cutoff = now - timedelta(seconds=self.settings.trip_stale_warning_seconds)
-        trips = self.db.scalars(select(DriverTrip).where(DriverTrip.status == DriverTripStatus.active)).all()
+        trips = self.db.scalars(select(DriverTrip).where(
+            DriverTrip.status == DriverTripStatus.active,
+            DriverTrip.location_sharing_status == "sharing",
+        )).all()
         return sum(1 for trip in trips if self._last_activity_at(trip) < cutoff)
 
     def _is_auto_expire_eligible(self, trip: DriverTrip, now: datetime) -> bool:
+        if trip.location_sharing_status != "sharing":
+            return False
         cutoff = now - timedelta(seconds=self.settings.trip_auto_expire_seconds)
         return self._last_activity_at(trip) < cutoff
 

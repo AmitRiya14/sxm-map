@@ -1640,12 +1640,13 @@ struct SXM_Bus_TrackerTests {
     }
 
     @Test @MainActor func startTripRequestEncodesSnakeCase() throws {
-        let request = StartDriverTripRequestDTO(vehicleID: "bus-204", routeID: northboundRouteID)
+        let request = StartDriverTripRequestDTO(assignmentID: "assignment-1")
         let encoded = try driverEncoder.encode(request)
         let object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: String])
 
-        #expect(object["vehicle_id"] == "bus-204")
-        #expect(object["route_id"] == northboundRouteID)
+        #expect(object["assignment_id"] == "assignment-1")
+        #expect(object["vehicle_id"] == nil)
+        #expect(object["route_id"] == nil)
     }
 
     @Test @MainActor func validDriverLocationCreatesUploadEvent() {
@@ -1765,6 +1766,21 @@ struct SXM_Bus_TrackerTests {
         )
 
         #expect(factory.eventDecision(from: poorAccuracy) == .skipped(.poorAccuracy))
+    }
+
+    @Test @MainActor func driverLocationFactoryRejectsLocationCapturedBeforeShiftStart() {
+        var factory = DriverLocationEventFactory(configuration: testTrackingConfiguration)
+        let shiftStartedAt = Date(timeIntervalSince1970: 200)
+        let cachedLocation = driverCLLocation(
+            latitude: 18.0360,
+            longitude: -63.0784,
+            timestamp: Date(timeIntervalSince1970: 199)
+        )
+
+        #expect(
+            factory.eventDecision(from: cachedLocation, notBefore: shiftStartedAt)
+                == .skipped(.invalidTimestamp)
+        )
     }
 
     @Test func driverTrackingConfigurationUsesLowerPowerSettings() {
@@ -2731,7 +2747,18 @@ private class LiveVehicleURLProtocolStub: URLProtocol {
         let state = State(sequence: sequence)
         self.state = state
         self.dynamicClass = LiveVehicleURLProtocolStub.makeClass(state: state)
-        super.init()
+        super.init(
+            request: URLRequest(url: URL(string: "https://test.invalid/live-vehicles")!),
+            cachedResponse: nil,
+            client: nil
+        )
+    }
+
+    override init(request: URLRequest, cachedResponse: CachedURLResponse?, client: URLProtocolClient?) {
+        let state = State(sequence: [])
+        self.state = state
+        self.dynamicClass = LiveVehicleURLProtocolStub.self
+        super.init(request: request, cachedResponse: cachedResponse, client: client)
     }
 
     override class func canInit(with request: URLRequest) -> Bool {

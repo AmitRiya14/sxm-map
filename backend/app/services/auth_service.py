@@ -162,10 +162,10 @@ class AuthService:
         for token in self.db.scalars(select(RefreshToken).where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))).all():
             token.revoked_at = now
 
-    def request_password_reset(self, email: str) -> None:
+    def request_password_reset(self, email: str) -> str | None:
         user = self._find_user_by_email(email)
         if user is None or not user.is_active:
-            return
+            return None
         now = datetime.now(timezone.utc)
         existing_tokens = self.db.scalars(
             select(PasswordResetToken).where(
@@ -195,6 +195,7 @@ class AuthService:
                 expires_in_minutes=self.settings.password_reset_lifetime_minutes,
             )
         )
+        return raw_token
 
     def reset_password(self, raw_token: str, new_password: str) -> None:
         now = datetime.now(timezone.utc)
@@ -292,8 +293,6 @@ class AuthService:
             return ["driver:trip-demo"]
         if role == UserRole.admin:
             return ["admin:full", "operations:manage"]
-        if role == UserRole.operations:
-            return ["operations:manage"]
         return []
 
     def _invalid_credentials(self) -> HTTPException:

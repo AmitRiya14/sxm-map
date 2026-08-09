@@ -288,13 +288,23 @@ struct AuthenticationInfrastructureTests {
         role: String,
         accountStatus: String
     ) -> Data {
-        let idField = userID.map { #""id":"\#($0)","# } ?? ""
-        return #"{"#
-            .appending(#""\#(accessTokenKey)":"\#(accessToken)","#)
-            .appending(#""refresh_token":"\#(refreshToken)","#)
-            .appending(#""expires_in":3600,"#)
-            .appending(#""user":{"\#(idField)"display_name":"Test User","email":"test@sxmlivebus.local","claims":{"role":"\#(role)","permissions":[],"account_status":"\#(accountStatus)","assigned_vehicle_ids":[]}}}"#)
-            .data(using: .utf8)!
+        var user: [String: Any] = [
+            "display_name": "Test User",
+            "email": "test@sxmlivebus.local",
+            "claims": [
+                "role": role,
+                "permissions": [],
+                "account_status": accountStatus,
+                "assigned_vehicle_ids": [],
+            ],
+        ]
+        if let userID { user["id"] = userID }
+        return try! JSONSerialization.data(withJSONObject: [
+            accessTokenKey: accessToken,
+            "refresh_token": refreshToken,
+            "expires_in": 3600,
+            "user": user,
+        ])
     }
     
     private func stubbedAPIClient(stubs: URLProtocolStub = URLProtocolStub(responses: [:])) -> APIClient {
@@ -410,14 +420,29 @@ private class URLProtocolStub: URLProtocol {
         let state = State(responses: responses, sequence: [])
         self.state = state
         self.dynamicClass = URLProtocolStub.makeClass(state: state)
-        super.init()
+        super.init(
+            request: URLRequest(url: URL(string: "https://test.invalid/auth")!),
+            cachedResponse: nil,
+            client: nil
+        )
     }
     
     init(sequence: [Response]) {
         let state = State(responses: [:], sequence: sequence)
         self.state = state
         self.dynamicClass = URLProtocolStub.makeClass(state: state)
-        super.init()
+        super.init(
+            request: URLRequest(url: URL(string: "https://test.invalid/auth")!),
+            cachedResponse: nil,
+            client: nil
+        )
+    }
+
+    override init(request: URLRequest, cachedResponse: CachedURLResponse?, client: URLProtocolClient?) {
+        let state = State(responses: [:], sequence: [])
+        self.state = state
+        self.dynamicClass = URLProtocolStub.self
+        super.init(request: request, cachedResponse: cachedResponse, client: client)
     }
     
     func requestCount(for path: String) -> Int {

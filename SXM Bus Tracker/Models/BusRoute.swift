@@ -17,6 +17,10 @@ struct BusRoute: Identifiable, Equatable {
     let loops: Bool
     let reverseRouteID: String?
     let destinationIDs: [String]
+    var driverNotes: String? = nil
+    var turnaroundInstructions: String? = nil
+    var serviceStatus: String = "active"
+    var serviceStatusReason: String? = nil
 
     var isProvisional: Bool {
         routeID == Self.provisionalRouteID

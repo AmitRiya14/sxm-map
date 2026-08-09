@@ -1,7 +1,11 @@
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models.driver_trip import Vehicle
+from app.models.driver_route_assignment import DriverRouteAssignment, DriverRouteAssignmentStatus
+from app.models.transit_network import Route
 from app.models.user import AccountStatus, User, UserRole
 from app.services.password_service import PasswordService
 from app.config import get_settings
@@ -11,7 +15,6 @@ DEV_USERS = [
     ("passenger.dev@sxmlivebus.local", "Development Passenger", UserRole.passenger, None, ""),
     ("driver.dev@sxmlivebus.local", "Development Driver", UserRole.driver, "dev-driver-1", "bus-204"),
     ("admin.dev@sxmlivebus.local", "Development Admin", UserRole.admin, None, ""),
-    ("operations.dev@sxmlivebus.local", "Development Operations", UserRole.operations, None, ""),
     ("disabled.dev@sxmlivebus.local", "Disabled User", UserRole.passenger, None, ""),
 ]
 
@@ -79,6 +82,31 @@ def main() -> None:
                 vehicle.display_name = display_name
                 vehicle.assigned_driver_user_id = assigned_driver.id if assigned_driver else None
                 vehicle.is_active = True
+        db.flush()
+        driver = driver_by_email.get("driver.dev@sxmlivebus.local")
+        admin = db.scalar(select(User).where(User.email == "admin.dev@sxmlivebus.local"))
+        route = db.get(Route, "provisional-philipsburg-maho-outbound")
+        vehicle = db.get(Vehicle, "bus-204")
+        if driver and admin and route and vehicle:
+            assignment = db.scalar(select(DriverRouteAssignment).where(
+                DriverRouteAssignment.driver_user_id == driver.id,
+                DriverRouteAssignment.vehicle_id == vehicle.id,
+                DriverRouteAssignment.route_id == route.id,
+                DriverRouteAssignment.status.in_([DriverRouteAssignmentStatus.scheduled, DriverRouteAssignmentStatus.active]),
+            ))
+            if assignment is None:
+                now = datetime.now(timezone.utc)
+                db.add(DriverRouteAssignment(
+                    driver_user_id=driver.id,
+                    vehicle_id=vehicle.id,
+                    route_id=route.id,
+                    status=DriverRouteAssignmentStatus.scheduled,
+                    effective_from=now - timedelta(minutes=5),
+                    effective_until=None,
+                    assigned_by_admin_user_id=admin.id,
+                    driver_acknowledged_at=now,
+                    admin_notes="Development Driver assignment",
+                ))
         db.commit()
 
 

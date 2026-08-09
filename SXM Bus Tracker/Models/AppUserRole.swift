@@ -4,7 +4,6 @@ enum AppUserRole: String, CaseIterable, Codable, Identifiable, Equatable {
     case passenger
     case driver
     case admin
-    case operations
     
     var id: String {
         rawValue
@@ -18,8 +17,6 @@ enum AppUserRole: String, CaseIterable, Codable, Identifiable, Equatable {
             return "Driver"
         case .admin:
             return "Admin"
-        case .operations:
-            return "Operations"
         }
     }
     
@@ -31,8 +28,6 @@ enum AppUserRole: String, CaseIterable, Codable, Identifiable, Equatable {
             return "bus"
         case .admin:
             return "person.text.rectangle"
-        case .operations:
-            return "headset"
         }
     }
     
@@ -44,8 +39,6 @@ enum AppUserRole: String, CaseIterable, Codable, Identifiable, Equatable {
             return "Demo Driver"
         case .admin:
             return "Demo Admin"
-        case .operations:
-            return "Demo Operations"
         }
     }
     
@@ -57,8 +50,6 @@ enum AppUserRole: String, CaseIterable, Codable, Identifiable, Equatable {
             return "Run a local demo trip dashboard without uploading background location."
         case .admin:
             return "Review local route, vehicle, driver, transfer, and service-alert demo data."
-        case .operations:
-            return "Manage daily service, reports, alerts, and stale trips without account-administration access."
         }
     }
 }

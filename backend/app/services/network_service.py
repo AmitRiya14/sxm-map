@@ -82,7 +82,12 @@ class NetworkService:
         return [RouteGeometryResponse.model_validate(item, from_attributes=True) for item in records]
 
     def pickup_points(self, route_id: str | None = None) -> list[PickupPointResponse]:
-        records = self.db.scalars(select(PickupPoint).where(PickupPoint.is_active.is_(True)).order_by(PickupPoint.sequence, PickupPoint.id)).all()
+        records = self.db.scalars(
+            select(PickupPoint).where(
+                PickupPoint.is_active.is_(True),
+                PickupPoint.approval_status == "approved",
+            ).order_by(PickupPoint.sequence, PickupPoint.id)
+        ).all()
         if route_id is not None:
             records = [item for item in records if route_id in item.route_ids]
         return [PickupPointResponse.model_validate(item, from_attributes=True) for item in records]

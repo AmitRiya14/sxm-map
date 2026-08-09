@@ -51,6 +51,11 @@ class Route(Base):
     loops: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     demo_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    driver_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    turnaround_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_status: Mapped[str] = mapped_column(String(32), default="active", nullable=False, index=True)
+    service_status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     route_group = relationship("RouteGroup", back_populates="routes")
     geometry = relationship("RouteGeometry", back_populates="route", uselist=False, cascade="all, delete-orphan")
@@ -87,6 +92,10 @@ class PickupPoint(Base):
     is_official_stop: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_accessible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    approval_status: Mapped[str] = mapped_column(String(24), default="approved", nullable=False, index=True)
+    reviewed_by_admin_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     demo_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

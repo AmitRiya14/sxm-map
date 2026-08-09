@@ -222,7 +222,13 @@ private struct PasswordRecoveryView: View {
         isWorking = true
         defer { isWorking = false }
         do {
-            message = try await PasswordRecoveryService().request(email: email)
+            let result = try await PasswordRecoveryService().request(email: email)
+            if let developmentToken = result.developmentResetToken {
+                token = developmentToken
+                message = "Local development reset token loaded below. Choose and confirm a new password, then tap Update Password."
+            } else {
+                message = result.message
+            }
         } catch {
             message = error.localizedDescription
         }
@@ -244,10 +250,9 @@ private struct PasswordRecoveryView: View {
 private struct PasswordRecoveryService {
     private let client = APIClient()
 
-    func request(email: String) async throws -> String {
+    func request(email: String) async throws -> PasswordResetMessageDTO {
         let body = PasswordResetRequestDTO(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
-        let response: PasswordResetMessageDTO = try await client.post(body, to: endpoint("request"))
-        return response.message
+        return try await client.post(body, to: endpoint("request"))
     }
 
     func confirm(token: String, newPassword: String) async throws -> String {
@@ -272,4 +277,12 @@ private struct PasswordResetConfirmDTO: Codable {
     let newPassword: String
     enum CodingKeys: String, CodingKey { case token; case newPassword = "new_password" }
 }
-private struct PasswordResetMessageDTO: Codable { let message: String }
+private struct PasswordResetMessageDTO: Codable {
+    let message: String
+    let developmentResetToken: String?
+
+    enum CodingKeys: String, CodingKey {
+        case message
+        case developmentResetToken = "development_reset_token"
+    }
+}

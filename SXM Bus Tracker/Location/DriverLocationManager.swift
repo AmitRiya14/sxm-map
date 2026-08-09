@@ -92,6 +92,14 @@ final class DriverLocationManager: NSObject, ObservableObject {
         AppLogger.debug("Requesting Driver background location authorization for active trip", category: .location)
         locationManager.requestAlwaysAuthorization()
     }
+
+    func retryBackgroundPermissionForActiveTrip() {
+        guard isTrackingActive, authorizationStatus == .authorizedWhenInUse else {
+            return
+        }
+        AppLogger.debug("Retrying Driver background location authorization for active trip", category: .location)
+        locationManager.requestAlwaysAuthorization()
+    }
     
     func startUpdates() {
         refreshLocationServicesEnabled()
@@ -260,12 +268,16 @@ struct DriverLocationEventFactory {
         eventDecision(from: location).event
     }
     
-    mutating func eventDecision(from location: CLLocation) -> DriverLocationEventDecision {
+    mutating func eventDecision(from location: CLLocation, notBefore earliestAcceptedTimestamp: Date? = nil) -> DriverLocationEventDecision {
         guard CLLocationCoordinate2DIsValid(location.coordinate),
               location.horizontalAccuracy >= 0,
               location.horizontalAccuracy <= configuration.maximumAcceptedHorizontalAccuracy else {
             AppLogger.debug("Driver location skipped: poor accuracy or invalid coordinate", category: .location)
             return .skipped(.poorAccuracy)
+        }
+        if let earliestAcceptedTimestamp, location.timestamp < earliestAcceptedTimestamp {
+            AppLogger.debug("Driver location skipped: captured before shift start", category: .location)
+            return .skipped(.invalidTimestamp)
         }
         if location.timestamp > now().addingTimeInterval(configuration.maximumFutureTimestampSkew) {
             AppLogger.debug("Driver location skipped: future timestamp", category: .location)

@@ -8,13 +8,23 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models.driver_trip import DriverTrip, DriverTripStatus, Vehicle, VehicleLocation
+from app.models.driver_route_assignment import (
+    DriverRouteAssignment,
+    DriverRouteAssignmentStatus,
+    DriverRouteAssignmentType,
+)
 from app.models.transit_network import Route
 from app.models.user import AccountStatus, User, UserRole
 from app.models.audit_log import AuditLog
+from app.models.driver_admin import DriverPreTripCheck, DriverRouteChangeRequest, DriverRouteIssue
 from app.schemas.admin import (
     AdminDriverAccountDTO,
     AdminDriverAccountsResponseDTO,
     AdminDriverCreateRequestDTO,
+    AdminDriverRouteAssignmentCreateRequestDTO,
+    AdminDriverRouteAssignmentDTO,
+    AdminDriverRouteAssignmentPatchRequestDTO,
+    AdminDriverRouteAssignmentsResponseDTO,
     AdminFleetResponseDTO,
     AdminFleetVehicleDTO,
     AdminOperationsSummaryDTO,
@@ -28,6 +38,17 @@ from app.schemas.admin import (
     AdminVehiclePatchRequestDTO,
     AdminAuditLogDTO,
     AdminAuditLogsResponseDTO,
+    AdminDriverContactUpdateRequestDTO,
+    AdminDriverDetailDTO,
+    AdminDriverPreTripCheckDTO,
+    AdminRouteRosterDTO,
+    AdminRouteRosterEntryDTO,
+    AdminRouteRosterResponseDTO,
+    AdminRosterWarningDTO,
+    AdminRouteChangeReviewRequestDTO,
+    AdminRouteChangeRequestDTO,
+    AdminRouteIssuePatchRequestDTO,
+    AdminRouteIssueDTO,
 )
 from app.services.auth_service import AuthService
 from app.services.live_vehicle_service import LiveVehicleService
@@ -139,6 +160,339 @@ class AdminOperationsService:
         self.db.refresh(user)
         return self._driver_account_dto(user)
 
+    def update_driver_contact(
+        self, driver_id: str, request: AdminDriverContactUpdateRequestDTO
+    ) -> AdminDriverAccountDTO:
+        driver = self._driver(driver_id)
+        driver.phone_number = request.phone_number.strip() if request.phone_number else None
+        driver.preferred_contact_method = request.preferred_contact_method
+        self.db.commit()
+        self.db.refresh(driver)
+        return self._driver_account_dto(driver)
+
+    def driver_detail(self, driver_id: str) -> AdminDriverDetailDTO:
+        driver = self._driver(driver_id)
+        vehicles = self.db.scalars(
+            select(Vehicle).where(Vehicle.assigned_driver_user_id == driver.id).order_by(Vehicle.vehicle_code)
+        ).all()
+        assignments = self.db.scalars(
+            select(DriverRouteAssignment).where(DriverRouteAssignment.driver_user_id == driver.id)
+            .order_by(DriverRouteAssignment.effective_from.desc()).limit(50)
+        ).all()
+        trips = self.db.scalars(
+            select(DriverTrip).where(DriverTrip.driver_user_id == driver.id)
+            .order_by(DriverTrip.started_at.desc()).limit(25)
+        ).all()
+        now = datetime.now(timezone.utc)
+        active = next((item for item in trips if item.status == DriverTripStatus.active), None)
+        latest_pre_trip = self.db.scalar(
+            select(DriverPreTripCheck).where(DriverPreTripCheck.driver_user_id == driver.id)
+            .order_by(DriverPreTripCheck.completed_at.desc())
+        )
+        return AdminDriverDetailDTO(
+            driver=self._driver_account_dto(driver),
+            assigned_vehicles=[self._vehicle_dto(item) for item in vehicles],
+            assignments=[self._route_assignment_dto(item) for item in assignments],
+            active_trip=self._trip_summary(active, now) if active else None,
+            recent_trips=[self._trip_summary(item, now) for item in trips],
+            latest_pre_trip_check=AdminDriverPreTripCheckDTO(
+                id=latest_pre_trip.id,
+                assignment_id=latest_pre_trip.assignment_id,
+                vehicle_id=latest_pre_trip.vehicle_id,
+                checks=latest_pre_trip.checks,
+                passed=latest_pre_trip.passed,
+                notes=latest_pre_trip.notes,
+                completed_at=latest_pre_trip.completed_at,
+            ) if latest_pre_trip else None,
+        )
+
+    def driver_route_assignments(
+        self,
+        driver_id: str | None = None,
+        route_id: str | None = None,
+        include_closed: bool = False,
+    ) -> AdminDriverRouteAssignmentsResponseDTO:
+        statement = select(DriverRouteAssignment).order_by(DriverRouteAssignment.effective_from.desc())
+        if driver_id:
+            statement = statement.where(DriverRouteAssignment.driver_user_id == driver_id)
+        if route_id:
+            statement = statement.where(DriverRouteAssignment.route_id == route_id)
+        if not include_closed:
+            statement = statement.where(DriverRouteAssignment.status.in_([
+                DriverRouteAssignmentStatus.scheduled,
+                DriverRouteAssignmentStatus.active,
+            ]))
+        records = self.db.scalars(statement.limit(300)).all()
+        return AdminDriverRouteAssignmentsResponseDTO(assignments=[self._route_assignment_dto(item) for item in records])
+
+    def create_driver_route_assignment(
+        self, request: AdminDriverRouteAssignmentCreateRequestDTO
+    ) -> AdminDriverRouteAssignmentDTO:
+        self._require_full_admin()
+        driver = self._driver(request.driver_user_id)
+        if driver.account_status != AccountStatus.active or not driver.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Driver must have an active account.")
+        vehicle = self.db.get(Vehicle, request.vehicle_id)
+        if vehicle is None or not vehicle.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vehicle is missing or inactive.")
+        if vehicle.assigned_driver_user_id != driver.id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assign this vehicle to the Driver first.")
+        route = self.db.get(Route, request.route_id)
+        if route is None or not route.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Directional route is missing or inactive.")
+        effective_from = self._utc(request.effective_from)
+        effective_until = self._utc(request.effective_until) if request.effective_until else None
+        if effective_until is not None and effective_until <= effective_from:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignment end must be after its start.")
+
+        conflicts = self.db.scalars(select(DriverRouteAssignment).where(
+            DriverRouteAssignment.status.in_([DriverRouteAssignmentStatus.scheduled, DriverRouteAssignmentStatus.active]),
+            (DriverRouteAssignment.driver_user_id == driver.id) | (DriverRouteAssignment.vehicle_id == vehicle.id),
+        )).all()
+        overlapping = [item for item in conflicts if self._assignments_overlap(item, effective_from, effective_until)]
+        active_trip = self.db.scalar(select(DriverTrip).where(
+            DriverTrip.driver_user_id == driver.id,
+            DriverTrip.status == DriverTripStatus.active,
+        ))
+        if (
+            active_trip is not None
+            and request.assignment_type == DriverRouteAssignmentType.emergency.value
+            and not request.confirm_emergency_override
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Confirm the emergency override before queuing it.",
+            )
+        queue_after_active = active_trip is not None and request.queue_after_active
+        emergency_override = (
+            active_trip is not None
+            and request.assignment_type == DriverRouteAssignmentType.emergency.value
+            and request.confirm_emergency_override
+        )
+        if overlapping and not request.replace_current and not queue_after_active and not emergency_override:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Driver or vehicle already has an overlapping assignment. Choose replace current to reassign.",
+            )
+        replaced_assignment_id: str | None = None
+        if overlapping and (queue_after_active or emergency_override):
+            if request.replace_current:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Queue the next assignment without replacing the active trip.",
+                )
+            replaced_assignment_id = active_trip.assignment_id if active_trip else overlapping[0].id
+        elif overlapping:
+            active_assignment_ids = {item.id for item in overlapping}
+            conflicting_active_trip = self.db.scalar(select(DriverTrip).where(
+                DriverTrip.status == DriverTripStatus.active,
+                DriverTrip.assignment_id.in_(active_assignment_ids),
+            ))
+            if conflicting_active_trip is not None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="End the active Driver shift before replacing its assignment.")
+            for item in overlapping:
+                item.status = DriverRouteAssignmentStatus.cancelled
+
+        assignment = DriverRouteAssignment(
+            driver_user_id=driver.id,
+            vehicle_id=vehicle.id,
+            route_id=route.id,
+            assignment_type=DriverRouteAssignmentType(request.assignment_type),
+            status=DriverRouteAssignmentStatus.scheduled,
+            effective_from=effective_from,
+            effective_until=effective_until,
+            assigned_by_admin_user_id=self.user.id,
+            replaces_assignment_id=replaced_assignment_id,
+            override_confirmed_at=datetime.now(timezone.utc) if emergency_override else None,
+            admin_notes=request.admin_notes.strip() if request.admin_notes else None,
+        )
+        self.db.add(assignment)
+        self.db.commit()
+        self.db.refresh(assignment)
+        return self._route_assignment_dto(assignment)
+
+    def route_roster(self) -> AdminRouteRosterResponseDTO:
+        now = datetime.now(timezone.utc)
+        routes = self.db.scalars(select(Route).where(Route.is_active.is_(True)).order_by(Route.display_name)).all()
+        assignments = self.db.scalars(select(DriverRouteAssignment).where(
+            DriverRouteAssignment.status.in_([DriverRouteAssignmentStatus.scheduled, DriverRouteAssignmentStatus.active])
+        ).order_by(DriverRouteAssignment.effective_from)).all()
+        active_trips = self.db.scalars(select(DriverTrip).where(DriverTrip.status == DriverTripStatus.active)).all()
+        trips_by_assignment = {trip.assignment_id: trip for trip in active_trips if trip.assignment_id}
+        assignment_ids_with_history = set(self.db.scalars(
+            select(DriverTrip.assignment_id).where(DriverTrip.assignment_id.is_not(None))
+        ).all())
+        roster: list[AdminRouteRosterDTO] = []
+        warnings: list[AdminRosterWarningDTO] = []
+        for assignment in assignments:
+            if not assignment.vehicle.is_active or not assignment.route.is_active:
+                warnings.append(AdminRosterWarningDTO(
+                    code="inactive_assignment_resource",
+                    message=f"{assignment.driver.display_name}'s assignment uses an inactive route or vehicle.",
+                    route_id=assignment.route_id, driver_user_id=assignment.driver_user_id,
+                    vehicle_id=assignment.vehicle_id, assignment_id=assignment.id,
+                ))
+        for route in routes:
+            route_assignments = [item for item in assignments if item.route_id == route.id]
+            current_or_upcoming = [
+                item for item in route_assignments
+                if item.effective_until is None or self._utc(item.effective_until) >= now
+            ]
+            entries: list[AdminRouteRosterEntryDTO] = []
+            for assignment in current_or_upcoming:
+                trip = trips_by_assignment.get(assignment.id)
+                entries.append(AdminRouteRosterEntryDTO(
+                    assignment=self._route_assignment_dto(assignment),
+                    trip_status=trip.status.value if trip else None,
+                    last_location_at=trip.last_location_at if trip else None,
+                ))
+                if assignment.driver_acknowledged_at is None:
+                    warnings.append(AdminRosterWarningDTO(
+                        code="assignment_not_acknowledged",
+                        message=f"{assignment.driver.display_name} has not acknowledged {route.display_name}.",
+                        route_id=route.id, driver_user_id=assignment.driver_user_id,
+                        vehicle_id=assignment.vehicle_id, assignment_id=assignment.id,
+                    ))
+                if (
+                    assignment.status == DriverRouteAssignmentStatus.scheduled
+                    and self._utc(assignment.effective_from) <= now - timedelta(minutes=30)
+                    and assignment.id not in assignment_ids_with_history
+                ):
+                    warnings.append(AdminRosterWarningDTO(
+                        code="missed_assignment",
+                        message=f"{assignment.driver.display_name} has not started the scheduled {route.display_name} assignment.",
+                        route_id=route.id, driver_user_id=assignment.driver_user_id,
+                        vehicle_id=assignment.vehicle_id, assignment_id=assignment.id,
+                    ))
+            if not current_or_upcoming:
+                warnings.append(AdminRosterWarningDTO(
+                    code="route_without_driver",
+                    message=f"{route.display_name} has no current or upcoming Driver.",
+                    route_id=route.id,
+                ))
+            roster.append(AdminRouteRosterDTO(
+                route_id=route.id, route_display_name=route.display_name, route_direction=route.direction,
+                service_status=route.service_status, entries=entries,
+            ))
+
+        drivers = self.db.scalars(select(User).where(
+            User.role == UserRole.driver, User.account_status == AccountStatus.active
+        )).all()
+        for driver in drivers:
+            if not driver.assigned_vehicle_id_list:
+                warnings.append(AdminRosterWarningDTO(
+                    code="driver_without_vehicle", message=f"{driver.display_name} has no vehicle.",
+                    driver_user_id=driver.id,
+                ))
+            if not any(item.driver_user_id == driver.id for item in assignments):
+                warnings.append(AdminRosterWarningDTO(
+                    code="driver_without_route", message=f"{driver.display_name} has no route assignment.",
+                    driver_user_id=driver.id,
+                ))
+        for index, first in enumerate(assignments):
+            for second in assignments[index + 1:]:
+                second_end = self._utc(second.effective_until) if second.effective_until else None
+                if not self._assignments_overlap(first, self._utc(second.effective_from), second_end):
+                    continue
+                if first.driver_user_id == second.driver_user_id:
+                    warnings.append(AdminRosterWarningDTO(
+                        code="driver_assignment_overlap",
+                        message=f"{first.driver.display_name} has overlapping route assignments.",
+                        driver_user_id=first.driver_user_id, assignment_id=second.id,
+                    ))
+                if first.vehicle_id == second.vehicle_id and first.driver_user_id != second.driver_user_id:
+                    warnings.append(AdminRosterWarningDTO(
+                        code="vehicle_assignment_overlap",
+                        message=f"{first.vehicle.vehicle_code} is assigned to multiple Drivers.",
+                        vehicle_id=first.vehicle_id, assignment_id=second.id,
+                    ))
+        stale_cutoff = now - timedelta(seconds=self.settings.trip_stale_warning_seconds)
+        for trip in active_trips:
+            if trip.location_sharing_status == "sharing" and (
+                trip.last_location_at is None or self._utc(trip.last_location_at) < stale_cutoff
+            ):
+                warnings.append(AdminRosterWarningDTO(
+                    code="driver_not_sending_locations",
+                    message=f"{trip.driver.display_name} is not sending current locations.",
+                    route_id=trip.route_id, driver_user_id=trip.driver_user_id,
+                    vehicle_id=trip.vehicle_id, assignment_id=trip.assignment_id,
+                ))
+        return AdminRouteRosterResponseDTO(routes=roster, warnings=warnings)
+
+    def route_change_requests(self, status_filter: str | None = None) -> list[AdminRouteChangeRequestDTO]:
+        statement = select(DriverRouteChangeRequest).order_by(DriverRouteChangeRequest.created_at.desc())
+        if status_filter:
+            statement = statement.where(DriverRouteChangeRequest.status == status_filter)
+        return [self._route_change_request_dto(item) for item in self.db.scalars(statement.limit(200)).all()]
+
+    def review_route_change_request(
+        self, request_id: str, request: AdminRouteChangeReviewRequestDTO
+    ) -> AdminRouteChangeRequestDTO:
+        item = self.db.get(DriverRouteChangeRequest, request_id)
+        if item is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route-change request not found.")
+        if item.status != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Route-change request was already reviewed.")
+        if request.status == "approved":
+            current = self.db.get(DriverRouteAssignment, item.current_assignment_id) if item.current_assignment_id else None
+            vehicle_id = request.vehicle_id or (current.vehicle_id if current else None)
+            if vehicle_id is None:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose a vehicle for the approved assignment.")
+            active_trip = self.db.scalar(select(DriverTrip).where(
+                DriverTrip.driver_user_id == item.driver_user_id,
+                DriverTrip.status == DriverTripStatus.active,
+            ))
+            created = self.create_driver_route_assignment(AdminDriverRouteAssignmentCreateRequestDTO(
+                driver_user_id=item.driver_user_id, vehicle_id=vehicle_id, route_id=item.requested_route_id,
+                assignment_type="temporary", effective_from=request.effective_from or datetime.now(timezone.utc),
+                effective_until=request.effective_until, admin_notes=request.admin_note,
+                replace_current=active_trip is None, queue_after_active=active_trip is not None,
+            ))
+            item.resulting_assignment_id = created.id
+        item.status = request.status
+        item.admin_note = request.admin_note
+        item.reviewed_by_admin_user_id = self.user.id
+        item.reviewed_at = datetime.now(timezone.utc)
+        self.db.commit()
+        self.db.refresh(item)
+        return self._route_change_request_dto(item)
+
+    def route_issues(self, status_filter: str | None = None) -> list[AdminRouteIssueDTO]:
+        statement = select(DriverRouteIssue).order_by(DriverRouteIssue.created_at.desc())
+        if status_filter:
+            statement = statement.where(DriverRouteIssue.status == status_filter)
+        return [self._route_issue_dto(item) for item in self.db.scalars(statement.limit(200)).all()]
+
+    def update_route_issue(self, issue_id: str, request: AdminRouteIssuePatchRequestDTO) -> AdminRouteIssueDTO:
+        item = self.db.get(DriverRouteIssue, issue_id)
+        if item is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route issue not found.")
+        item.status = request.status
+        item.admin_note = request.admin_note
+        item.reviewed_by_admin_user_id = self.user.id
+        item.reviewed_at = datetime.now(timezone.utc)
+        self.db.commit()
+        self.db.refresh(item)
+        return self._route_issue_dto(item)
+
+    def update_driver_route_assignment(
+        self, assignment_id: str, request: AdminDriverRouteAssignmentPatchRequestDTO
+    ) -> AdminDriverRouteAssignmentDTO:
+        self._require_full_admin()
+        assignment = self.db.get(DriverRouteAssignment, assignment_id)
+        if assignment is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found.")
+        active_trip = self.db.scalar(select(DriverTrip).where(
+            DriverTrip.assignment_id == assignment.id,
+            DriverTrip.status == DriverTripStatus.active,
+        ))
+        if active_trip is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="End the active Driver shift before closing this assignment.")
+        assignment.status = DriverRouteAssignmentStatus(request.status)
+        self.db.commit()
+        self.db.refresh(assignment)
+        return self._route_assignment_dto(assignment)
+
     def vehicles(self) -> AdminVehiclesResponseDTO:
         records = self.db.scalars(select(Vehicle).order_by(Vehicle.vehicle_code)).all()
         return AdminVehiclesResponseDTO(vehicles=[self._vehicle_dto(vehicle) for vehicle in records])
@@ -173,6 +527,32 @@ class AdminOperationsService:
         if vehicle is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
         previous_driver = vehicle.assigned_driver
+        assignment_will_change = request.clear_driver_assignment or (
+            request.assigned_driver_user_id is not None
+            and request.assigned_driver_user_id != vehicle.assigned_driver_user_id
+        )
+        if assignment_will_change:
+            active_trip = self.db.scalar(select(DriverTrip).where(
+                DriverTrip.vehicle_id == vehicle.id,
+                DriverTrip.status == DriverTripStatus.active,
+            ))
+            if active_trip is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="End the active Driver shift before changing this vehicle's Driver.",
+                )
+            open_route_assignment = self.db.scalar(select(DriverRouteAssignment).where(
+                DriverRouteAssignment.vehicle_id == vehicle.id,
+                DriverRouteAssignment.status.in_([
+                    DriverRouteAssignmentStatus.scheduled,
+                    DriverRouteAssignmentStatus.active,
+                ]),
+            ))
+            if open_route_assignment is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cancel or complete the current route assignment before changing this vehicle's Driver.",
+                )
         if request.vehicle_code is not None:
             conflict = self.db.scalar(select(Vehicle).where(Vehicle.vehicle_code == request.vehicle_code.strip(), Vehicle.id != vehicle.id))
             if conflict is not None:
@@ -224,7 +604,10 @@ class AdminOperationsService:
     def _optional_driver(self, driver_id: str | None) -> User | None:
         if driver_id is None:
             return None
-        return self._driver(driver_id)
+        driver = self._driver(driver_id)
+        if driver.account_status != AccountStatus.active or not driver.is_active:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only an active Driver can be assigned a vehicle.")
+        return driver
 
     def _sync_user_vehicle_list(self, user: User) -> None:
         vehicle_ids = self.db.scalars(
@@ -253,7 +636,9 @@ class AdminOperationsService:
         if not vehicle.is_active:
             fleet_status = "out_of_service"
         elif trip is not None:
-            if trip.operational_status.value in {"out_of_service", "breakdown", "emergency"}:
+            if trip.location_sharing_status == "paused":
+                fleet_status = "paused"
+            elif trip.operational_status.value in {"out_of_service", "breakdown", "emergency"}:
                 fleet_status = "out_of_service"
             elif location is None:
                 fleet_status = "offline"
@@ -277,6 +662,7 @@ class AdminOperationsService:
             longitude=location.longitude if location else None,
             last_received_at=location.received_at if location else None,
             assigned_driver_display_name=vehicle.assigned_driver.display_name if vehicle.assigned_driver else None,
+            location_sharing_status=trip.location_sharing_status if trip else None,
         )
 
     def _validated_vehicles(self, vehicle_ids: list[str]) -> list[Vehicle]:
@@ -307,10 +693,16 @@ class AdminOperationsService:
             created_at=user.created_at,
             updated_at=user.updated_at,
             last_login_at=user.last_login_at,
+            phone_number=user.phone_number,
+            preferred_contact_method=user.preferred_contact_method,
         )
 
     def _vehicles_missing_recent_updates_count(self, now: datetime) -> int:
         active_vehicles = self.db.scalars(select(Vehicle).where(Vehicle.is_active.is_(True))).all()
+        paused_vehicle_ids = set(self.db.scalars(select(DriverTrip.vehicle_id).where(
+            DriverTrip.status == DriverTripStatus.active,
+            DriverTrip.location_sharing_status == "paused",
+        )).all())
         live_cutoff = now - timedelta(seconds=self.settings.live_vehicle_max_age_seconds)
         latest_rows = self.db.execute(
             select(VehicleLocation.vehicle_id, func.max(VehicleLocation.received_at))
@@ -320,7 +712,9 @@ class AdminOperationsService:
         return sum(
             1
             for vehicle in active_vehicles
-            if latest_by_vehicle_id.get(vehicle.id) is None or self._utc(latest_by_vehicle_id[vehicle.id]) < live_cutoff
+            if vehicle.id not in paused_vehicle_ids and (
+                latest_by_vehicle_id.get(vehicle.id) is None or self._utc(latest_by_vehicle_id[vehicle.id]) < live_cutoff
+            )
         )
 
     def _database_reachable(self) -> bool:
@@ -358,11 +752,15 @@ class AdminOperationsService:
             visible_to_passengers=trip.status == DriverTripStatus.active and freshness in {"fresh", "delayed"},
             expiration_allowed=trip.status == DriverTripStatus.active and freshness == "stale",
             driver_display_identifier=trip.driver.display_name if trip.driver else None,
+            location_sharing_status=trip.location_sharing_status,
+            pause_reason=trip.pause_reason,
         )
 
     def _freshness_status(self, trip: DriverTrip, age_seconds: int | None) -> str:
         if trip.status != DriverTripStatus.active:
             return "ended"
+        if trip.location_sharing_status == "paused":
+            return "paused"
         if age_seconds is None:
             age = int((datetime.now(timezone.utc) - self._utc(trip.started_at)).total_seconds())
         else:
@@ -374,6 +772,73 @@ class AdminOperationsService:
         if age >= self.settings.live_vehicle_max_age_seconds:
             return "delayed"
         return "fresh"
+
+    def _route_assignment_dto(self, assignment: DriverRouteAssignment) -> AdminDriverRouteAssignmentDTO:
+        return AdminDriverRouteAssignmentDTO(
+            id=assignment.id,
+            driver_user_id=assignment.driver_user_id,
+            driver_display_name=assignment.driver.display_name,
+            vehicle_id=assignment.vehicle_id,
+            vehicle_code=assignment.vehicle.vehicle_code,
+            vehicle_display_name=assignment.vehicle.display_name,
+            route_id=assignment.route_id,
+            route_display_name=assignment.route.display_name,
+            route_direction=assignment.route.direction,
+            assignment_type=assignment.assignment_type.value,
+            status=assignment.status.value,
+            effective_from=assignment.effective_from,
+            effective_until=assignment.effective_until,
+            assigned_at=assignment.assigned_at,
+            assigned_by_admin_user_id=assignment.assigned_by_admin_user_id,
+            assigned_by_admin_display_name=assignment.assigned_by_admin.display_name,
+            driver_acknowledged_at=assignment.driver_acknowledged_at,
+            acknowledgement_checks=assignment.acknowledgement_checks,
+            replaces_assignment_id=assignment.replaces_assignment_id,
+            override_confirmed_at=assignment.override_confirmed_at,
+            admin_notes=assignment.admin_notes,
+        )
+
+    def _route_change_request_dto(self, item: DriverRouteChangeRequest) -> AdminRouteChangeRequestDTO:
+        return AdminRouteChangeRequestDTO(
+            id=item.id,
+            driver_user_id=item.driver_user_id,
+            driver_display_name=item.driver.display_name,
+            current_assignment_id=item.current_assignment_id,
+            requested_route_id=item.requested_route_id,
+            requested_route_display_name=item.requested_route.display_name,
+            reason=item.reason,
+            driver_note=item.driver_note,
+            status=item.status,
+            admin_note=item.admin_note,
+            resulting_assignment_id=item.resulting_assignment_id,
+            created_at=item.created_at,
+            reviewed_at=item.reviewed_at,
+        )
+
+    def _route_issue_dto(self, item: DriverRouteIssue) -> AdminRouteIssueDTO:
+        return AdminRouteIssueDTO(
+            id=item.id,
+            driver_user_id=item.driver_user_id,
+            driver_display_name=item.driver.display_name,
+            trip_id=item.trip_id,
+            route_id=item.route_id,
+            route_display_name=item.route.display_name,
+            category=item.category,
+            description=item.description,
+            latitude=item.latitude,
+            longitude=item.longitude,
+            status=item.status,
+            admin_note=item.admin_note,
+            created_at=item.created_at,
+            reviewed_at=item.reviewed_at,
+        )
+
+    def _assignments_overlap(
+        self, assignment: DriverRouteAssignment, starts_at: datetime, ends_at: datetime | None
+    ) -> bool:
+        existing_start = self._utc(assignment.effective_from)
+        existing_end = self._utc(assignment.effective_until) if assignment.effective_until else None
+        return (ends_at is None or existing_start < ends_at) and (existing_end is None or starts_at < existing_end)
 
     def _admin_user(self) -> User:
         try:
@@ -387,13 +852,13 @@ class AdminOperationsService:
         user = self.db.get(User, user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
-        if user.role not in {UserRole.admin, UserRole.operations}:
+        if user.role != UserRole.admin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
         return user
 
     def _require_full_admin(self) -> None:
         if self.user.role != UserRole.admin:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Full-admin permission required.")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
 
     def audit_action(self, action: str, target_type: str, target_id: str | None, details: str | None = None) -> None:
         self.db.add(AuditLog(actor_user_id=self.user.id, actor_name=self.user.display_name, action=action, target_type=target_type, target_id=target_id, details=details))

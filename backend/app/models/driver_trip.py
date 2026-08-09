@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -44,6 +44,9 @@ class DriverTrip(Base):
     driver_user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False, index=True)
     vehicle_id: Mapped[str] = mapped_column(String(80), ForeignKey("vehicles.id"), nullable=False, index=True)
     route_id: Mapped[str] = mapped_column(String(120), ForeignKey("routes.id"), nullable=False, index=True)
+    assignment_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("driver_route_assignments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     status: Mapped[DriverTripStatus] = mapped_column(Enum(DriverTripStatus, name="driver_trip_status"), nullable=False, default=DriverTripStatus.active)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -54,13 +57,19 @@ class DriverTrip(Base):
         default=DriverOperationalStatus.in_service,
     )
     passenger_note: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    operational_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
     operational_status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    location_sharing_status: Mapped[str] = mapped_column(String(24), nullable=False, default="sharing", index=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pause_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    total_paused_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
     driver = relationship("User")
     vehicle = relationship("Vehicle")
     route = relationship("Route")
+    assignment = relationship("DriverRouteAssignment")
 
 
 class VehicleLocation(Base):

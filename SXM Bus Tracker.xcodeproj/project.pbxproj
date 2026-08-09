@@ -416,10 +416,10 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Configurations/Debug-Info.plist";
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
-				INFOPLIST_KEY_NSLocationAlwaysUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is used to find nearby routes and recommended pickup areas. While you are operating an active trip, your location is shared so passengers can view the participating bus.";
-				INFOPLIST_KEY_SXMLIVEBUS_API_BASE_URL = "http://192.168.1.17:8000";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.";
+				INFOPLIST_KEY_NSLocationAlwaysUsageDescription = "During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is used to find nearby routes and recommended pickup areas. Driver location is shared only from Start Shift to End Shift and stops while the shift is paused.";
+				INFOPLIST_KEY_SXMLIVEBUS_API_BASE_URL = "http://192.168.1.73:8000";
 				INFOPLIST_KEY_SXMLIVEBUS_APP_ENV = localDevelopment;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
@@ -466,9 +466,9 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
-				INFOPLIST_KEY_NSLocationAlwaysUsageDescription = "During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is used to find nearby routes and recommended pickup areas. While you are operating an active trip, your location is shared so passengers can view the participating bus.";
+				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.";
+				INFOPLIST_KEY_NSLocationAlwaysUsageDescription = "During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Your location is used to find nearby routes and recommended pickup areas. Driver location is shared only from Start Shift to End Shift and stops while the shift is paused.";
 				INFOPLIST_KEY_SXMLIVEBUS_API_BASE_URL = "https://api.your-real-domain.com";
 				INFOPLIST_KEY_SXMLIVEBUS_APP_ENV = production;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;

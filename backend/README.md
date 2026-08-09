@@ -94,6 +94,42 @@ docker compose run --rm api alembic revision --autogenerate -m "message"
 
 Admins can create pending Driver accounts and approve, disable, reactivate, and assign vehicles through `/api/v1/admin/drivers`. New Driver accounts have a random unusable initial password; after approval, the Driver uses **Forgot password** to securely choose their first password.
 
+## Driver Assignments and Shifts
+
+There is no separate dispatcher/operator workflow. Full Admin owns Driver, vehicle, and direction-specific route assignments.
+
+1. Admin assigns an active Driver, their vehicle, and one directional route.
+2. The Driver reviews and acknowledges the assignment.
+3. **Start Shift** begins GPS collection and location uploads.
+4. **Pause for Lunch** stops GPS collection, uploads, passenger visibility, and stale-trip expiration until **Resume Shift**.
+5. **End Shift** stops sharing and records service time excluding paused time.
+
+Assignment and shift endpoints:
+
+- `GET/POST /api/v1/admin/driver-route-assignments`
+- `PATCH /api/v1/admin/driver-route-assignments/{assignment_id}`
+- `GET /api/v1/driver/assignments/current`
+- `POST /api/v1/driver/assignments/{assignment_id}/acknowledge`
+- `POST /api/v1/driver/trips/start`
+- `POST /api/v1/driver/trips/{trip_id}/pause`
+- `POST /api/v1/driver/trips/{trip_id}/resume`
+- `POST /api/v1/driver/trips/{trip_id}/end`
+
+Additional Admin/Driver control endpoints include:
+
+- `GET /api/v1/admin/drivers/{driver_id}/detail` and `PATCH /api/v1/admin/drivers/{driver_id}/contact`
+- `GET /api/v1/admin/route-roster`
+- `GET/PATCH /api/v1/admin/route-change-requests`
+- `GET/PATCH /api/v1/admin/route-issues`
+- `GET/POST/PATCH /api/v1/admin/network/routes` plus route geometry and service-status controls
+- `GET/POST/PATCH /api/v1/admin/network/pickup-points` plus provisional-area review
+- `GET /api/v1/admin/network/versions` and `POST /api/v1/admin/network/versions/publish`
+- `GET/POST /api/v1/driver/assignments/{assignment_id}/pre-trip-check`
+- `GET/POST /api/v1/driver/route-change-requests`
+- `POST /api/v1/driver/route-issues`
+
+Admins can schedule regular, temporary, relief, or emergency assignments. Active trips retain their original route; normal changes queue for the next shift and emergency overrides require explicit confirmation. Assignment changes, route/pickup edits, service controls, request reviews, and network publishing are recorded in Admin audit history.
+
 Password recovery stores only a SHA-256 hash of each short-lived, single-use reset token. A successful reset revokes all active refresh tokens. Responses do not reveal whether an email address exists.
 
 Development uses `PASSWORD_RESET_DELIVERY_PROVIDER=local_capture`. The reset URL is captured in the API log and never used in staging or production. To connect SES, Postmark, SendGrid, Resend, or another provider, implement the `PasswordResetDelivery` protocol in `app/services/password_reset_delivery.py` and select the adapter with `PASSWORD_RESET_DELIVERY_PROVIDER`. The provider receives only a `PasswordResetMessage` containing recipient, display name, reset URL, and expiration.

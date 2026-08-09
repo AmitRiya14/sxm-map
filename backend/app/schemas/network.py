@@ -39,6 +39,10 @@ class RouteResponse(BaseModel):
     loops: bool
     is_active: bool
     demo_note: str | None
+    driver_notes: str | None = None
+    turnaround_instructions: str | None = None
+    service_status: str = "active"
+    service_status_reason: str | None = None
 
 
 class RouteGeometryResponse(BaseModel):

@@ -19,6 +19,10 @@ class DriverRouteDTO(BaseModel):
     direction: str
     color: str
     is_active: bool
+    driver_notes: str | None = None
+    turnaround_instructions: str | None = None
+    service_status: str = "active"
+    service_status_reason: str | None = None
 
 
 class DriverTripDTO(BaseModel):
@@ -32,7 +36,43 @@ class DriverTripDTO(BaseModel):
     last_location_at: datetime | None = None
     operational_status: str = DriverOperationalStatus.in_service.value
     passenger_note: str | None = None
+    operational_reason: str | None = None
     operational_status_updated_at: datetime | None = None
+    assignment_id: str | None = None
+    location_sharing_status: str = "sharing"
+    paused_at: datetime | None = None
+    pause_reason: str | None = None
+    total_paused_seconds: int = 0
+
+
+class DriverAssignmentDTO(BaseModel):
+    id: str
+    driver_user_id: str
+    driver_display_name: str
+    vehicle: DriverVehicleDTO
+    route: DriverRouteDTO
+    assignment_type: str
+    status: str
+    effective_from: datetime
+    effective_until: datetime | None = None
+    assigned_at: datetime
+    assigned_by_admin_user_id: str
+    assigned_by_admin_display_name: str
+    driver_acknowledged_at: datetime | None = None
+    acknowledgement_checks: dict[str, bool] | None = None
+    admin_notes: str | None = None
+
+
+class DriverAssignmentAcknowledgementRequestDTO(BaseModel):
+    correct_vehicle: bool
+    correct_route: bool
+    correct_direction: bool
+    destination_sign: bool
+    starting_point: bool
+    notes_reviewed: bool
+
+    def checks(self) -> dict[str, bool]:
+        return self.model_dump()
 
 
 class ActiveDriverTripResponseDTO(BaseModel):
@@ -52,8 +92,16 @@ class DriverTripHistoryResponseDTO(BaseModel):
 
 
 class StartDriverTripRequestDTO(BaseModel):
-    vehicle_id: str = Field(min_length=1)
-    route_id: str = Field(min_length=1)
+    assignment_id: str = Field(min_length=1)
+
+
+class PauseDriverTripRequestDTO(BaseModel):
+    reason: str = Field(default="lunch", min_length=1, max_length=80)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str) -> str:
+        return " ".join(value.strip().split())
 
 
 class DriverLocationEventDTO(BaseModel):
@@ -116,7 +164,23 @@ class EndDriverTripRequestDTO(BaseModel):
 
 class DriverOperationalStatusUpdateRequestDTO(BaseModel):
     status: DriverOperationalStatus
+    reason: str | None = Field(default=None, max_length=80)
     passenger_note: str | None = Field(default=None, max_length=180)
+
+    @field_validator("reason")
+    @classmethod
+    def supported_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower().replace(" ", "_")
+        supported = {
+            "traffic", "road_closure", "passenger_loading", "police_activity", "weather", "other",
+            "break", "end_of_shift", "vehicle_issue", "fuel", "admin_instruction",
+            "mechanical_issue", "tire_issue", "overheating", "collision",
+        }
+        if cleaned not in supported:
+            raise ValueError("Unsupported operational reason.")
+        return cleaned
 
     @field_validator("passenger_note")
     @classmethod
@@ -135,3 +199,85 @@ class ErrorResponseDTO(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detail: str
+
+
+class DriverPreTripCheckRequestDTO(BaseModel):
+    correct_assigned_vehicle: bool
+    gps_permission_available: bool
+    mobile_data_connected: bool
+    phone_charging: bool
+    vehicle_operational: bool
+    destination_sign_displayed: bool
+    emergency_contact_available: bool
+    notes: str | None = Field(default=None, max_length=500)
+
+    def checks(self) -> dict[str, bool]:
+        return self.model_dump(exclude={"notes"})
+
+
+class DriverPreTripCheckDTO(BaseModel):
+    id: str
+    assignment_id: str
+    vehicle_id: str
+    checks: dict[str, bool]
+    passed: bool
+    notes: str | None
+    completed_at: datetime
+
+
+class DriverRouteChangeRequestCreateDTO(BaseModel):
+    requested_route_id: str = Field(min_length=1, max_length=120)
+    reason: str
+    driver_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def supported_change_reason(cls, value: str) -> str:
+        cleaned = value.strip().lower().replace(" ", "_")
+        if cleaned not in {"admin_instruction", "road_closure", "relief_coverage", "route_unavailable", "other"}:
+            raise ValueError("Unsupported route-change reason.")
+        return cleaned
+
+
+class DriverRouteChangeRequestDTO(BaseModel):
+    id: str
+    current_assignment_id: str | None
+    requested_route: DriverRouteDTO
+    reason: str
+    driver_note: str | None
+    status: str
+    admin_note: str | None
+    resulting_assignment_id: str | None
+    created_at: datetime
+    reviewed_at: datetime | None
+
+
+class DriverRouteIssueCreateDTO(BaseModel):
+    trip_id: str | None = Field(default=None, max_length=36)
+    route_id: str = Field(min_length=1, max_length=120)
+    category: str
+    description: str = Field(min_length=3, max_length=1000)
+    latitude: float | None = None
+    longitude: float | None = None
+
+    @field_validator("category")
+    @classmethod
+    def supported_issue_category(cls, value: str) -> str:
+        cleaned = value.strip().lower().replace(" ", "_")
+        if cleaned not in {"road_closure", "detour", "unsafe_boarding_area", "route_geometry", "traffic", "other"}:
+            raise ValueError("Unsupported route issue category.")
+        return cleaned
+
+
+class DriverRouteIssueDTO(BaseModel):
+    id: str
+    trip_id: str | None
+    route_id: str
+    category: str
+    description: str
+    latitude: float | None
+    longitude: float | None
+    status: str
+    admin_note: str | None
+    created_at: datetime
+    reviewed_at: datetime | None

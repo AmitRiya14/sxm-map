@@ -39,6 +39,7 @@ class PasswordResetConfirmRequest(BaseModel):
 
 class PasswordResetAcceptedResponse(BaseModel):
     message: str
+    development_reset_token: str | None = None
 
 
 class PasswordChangeRequest(BaseModel):

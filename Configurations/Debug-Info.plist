@@ -42,7 +42,7 @@
 				<key>NSIncludesSubdomains</key>
 				<false/>
 			</dict>
-			<key>192.168.1.17</key>
+			<key>192.168.1.22</key>
 			<dict>
 				<key>NSExceptionAllowsInsecureHTTPLoads</key>
 				<true/>
@@ -54,15 +54,15 @@
 	<key>SXMLIVEBUS_APP_ENV</key>
 	<string>localDevelopment</string>
 	<key>SXMLIVEBUS_API_BASE_URL</key>
-	<string>http://192.168.1.17:8000</string>
+	<string>http://192.168.1.22:8000</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SXMLiveBus connects to the local development server while testing on your network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Your location is used to find nearby routes and recommended pickup areas. While you are operating an active trip, your location is shared so passengers can view the participating bus.</string>
+	<string>Your location is used to find nearby routes and recommended pickup areas. Driver location is shared only from Start Shift to End Shift and stops while the shift is paused.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.</string>
+	<string>During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>During an active Driver trip, location updates may continue when the app is in the background or the screen is locked.</string>
+	<string>During an active Driver shift, location updates may continue in the background or while the screen is locked, except when the shift is paused.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

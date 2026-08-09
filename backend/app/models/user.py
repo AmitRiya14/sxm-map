@@ -12,7 +12,6 @@ class UserRole(str, enum.Enum):
     passenger = "passenger"
     driver = "driver"
     admin = "admin"
-    operations = "operations"
 
 
 class AccountStatus(str, enum.Enum):
@@ -36,6 +35,8 @@ class User(Base):
     )
     assigned_driver_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     assigned_vehicle_ids: Mapped[str] = mapped_column(String(512), default="", nullable=False)
+    phone_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    preferred_contact_method: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -20,7 +20,11 @@ class LiveVehicleService:
         now = datetime.now(timezone.utc)
         trips = self.db.scalars(
             select(DriverTrip)
-            .where(DriverTrip.status == DriverTripStatus.active, DriverTrip.ended_at.is_(None))
+            .where(
+                DriverTrip.status == DriverTripStatus.active,
+                DriverTrip.ended_at.is_(None),
+                DriverTrip.location_sharing_status == "sharing",
+            )
             .order_by(DriverTrip.started_at)
         ).all()
 

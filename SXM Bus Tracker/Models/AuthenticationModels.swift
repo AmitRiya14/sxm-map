@@ -1,6 +1,7 @@
 import Foundation
 
 enum AccountStatus: String, Codable, Equatable {
+    case pending
     case active
     case disabled
 }

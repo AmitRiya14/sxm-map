@@ -33,6 +33,7 @@ struct AppRootView: View {
         }
         .environmentObject(session)
         .environmentObject(networkStore)
+        .environmentObject(serviceAlertStore)
         .task {
             await session.restoreSession()
         }
@@ -55,7 +56,7 @@ struct AppRootView: View {
                     )
                 case .driver:
                     DriverRootView()
-                case .admin, .operations:
+                case .admin:
                     AdminRootView(serviceAlertStore: serviceAlertStore)
                 }
             }

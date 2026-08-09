@@ -1,14 +1,16 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models.driver_trip import DriverTrip, DriverTripStatus
+from app.models.driver_trip import DriverTrip, DriverTripStatus, Vehicle
+from app.models.driver_route_assignment import DriverRouteAssignment, DriverRouteAssignmentStatus
 from app.models.service_alert import ServiceAlert
 from app.models.transit_network import Destination, PickupPoint, Route, RouteGeometry, RouteGroup, RouteTransfer
+from app.models.user import User
 from app.services.provisional_route_service import load_and_validate_route
 
 PROVISIONAL_DATA_ROOT = Path(__file__).resolve().parents[2] / "data/provisional_routes"
@@ -148,6 +150,25 @@ def seed(db) -> None:
         raise RuntimeError("Transit seed must not leave active transfers.")
     if set(db.scalars(select(PickupPoint.id).where(PickupPoint.is_active.is_(True))).all()) != approved_pickup_ids:
         raise RuntimeError("Transit seed must leave exactly the eight approved boarding areas.")
+
+    driver = db.scalar(select(User).where(User.email == "driver.dev@sxmlivebus.local"))
+    admin = db.scalar(select(User).where(User.email == "admin.dev@sxmlivebus.local"))
+    vehicle = db.get(Vehicle, "bus-204")
+    if driver and admin and vehicle:
+        assignment = db.scalar(select(DriverRouteAssignment).where(
+            DriverRouteAssignment.driver_user_id == driver.id,
+            DriverRouteAssignment.vehicle_id == vehicle.id,
+            DriverRouteAssignment.route_id == ROUTE_ID,
+            DriverRouteAssignment.status.in_([DriverRouteAssignmentStatus.scheduled, DriverRouteAssignmentStatus.active]),
+        ))
+        if assignment is None:
+            db.add(DriverRouteAssignment(
+                driver_user_id=driver.id, vehicle_id=vehicle.id, route_id=ROUTE_ID,
+                status=DriverRouteAssignmentStatus.scheduled,
+                effective_from=now - timedelta(minutes=5), effective_until=None,
+                assigned_by_admin_user_id=admin.id, driver_acknowledged_at=now,
+                admin_notes="Development Driver assignment",
+            ))
 
 
 def main() -> None:

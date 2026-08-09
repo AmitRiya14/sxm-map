@@ -11,6 +11,26 @@ struct DriverVehicleAssignment: Identifiable, Equatable {
     let displayName: String
 }
 
+struct DriverRouteAssignment: Identifiable, Equatable {
+    let id: String
+    let driverUserID: String
+    let driverDisplayName: String
+    let vehicle: DriverVehicleAssignment
+    let route: BusRoute
+    let assignmentType: String
+    let status: String
+    let effectiveFrom: Date
+    let effectiveUntil: Date?
+    let assignedAt: Date
+    let acknowledgedAt: Date?
+    var acknowledgementChecks: [String: Bool]? = nil
+    let adminNotes: String?
+    var assignedByAdminUserID: String? = nil
+    var assignedByAdminDisplayName: String = "Admin"
+
+    var isAcknowledged: Bool { acknowledgedAt != nil }
+}
+
 enum DriverOperationalStatus: String, Codable, CaseIterable, Identifiable, Equatable {
     case inService = "in_service"
     case delayed
@@ -78,11 +98,11 @@ enum DriverTripStatus: Equatable {
     var displayName: String {
         switch self {
         case .notReady:
-            return "Select vehicle and route"
+            return "Waiting for assignment"
         case .ready:
             return "Ready"
         case .active:
-            return "Active"
+            return "Shift active"
         case .ended:
             return "Ended"
         }
@@ -124,7 +144,86 @@ struct DriverTripSession: Identifiable, Equatable {
     var lastLocationAt: Date?
     var operationalStatus: DriverOperationalStatus = .inService
     var passengerNote: String?
+    var operationalReason: String?
     var operationalStatusUpdatedAt: Date?
+    var assignmentID: String? = nil
+    var locationSharingStatus: String = "sharing"
+    var pausedAt: Date?
+    var pauseReason: String?
+    var totalPausedSeconds: Int = 0
+
+    var isLocationSharingPaused: Bool { locationSharingStatus == "paused" }
+}
+
+enum DriverOperationalReason: String, Codable, CaseIterable, Identifiable, Equatable {
+    case traffic
+    case roadClosure = "road_closure"
+    case passengerLoading = "passenger_loading"
+    case policeActivity = "police_activity"
+    case weather
+    case other
+    case breakTime = "break"
+    case endOfShift = "end_of_shift"
+    case vehicleIssue = "vehicle_issue"
+    case fuel
+    case adminInstruction = "admin_instruction"
+    case mechanicalIssue = "mechanical_issue"
+    case tireIssue = "tire_issue"
+    case overheating
+    case collision
+
+    var id: String { rawValue }
+    var displayName: String { rawValue.replacingOccurrences(of: "_", with: " ").capitalized }
+
+    static func options(for status: DriverOperationalStatus) -> [DriverOperationalReason] {
+        switch status {
+        case .delayed:
+            return [.traffic, .roadClosure, .passengerLoading, .policeActivity, .weather, .other]
+        case .outOfService:
+            return [.breakTime, .endOfShift, .vehicleIssue, .fuel, .adminInstruction, .other]
+        case .breakdown:
+            return [.mechanicalIssue, .tireIssue, .overheating, .collision, .vehicleIssue, .other]
+        default:
+            return []
+        }
+    }
+}
+
+struct DriverPreTripCheck: Equatable {
+    let id: String
+    let assignmentID: String
+    let vehicleID: String
+    let checks: [String: Bool]
+    let passed: Bool
+    let notes: String?
+    let completedAt: Date
+}
+
+struct DriverRouteChangeRequest: Identifiable, Equatable {
+    let id: String
+    let currentAssignmentID: String?
+    let requestedRoute: BusRoute
+    let reason: String
+    let driverNote: String?
+    let status: String
+    let adminNote: String?
+    let resultingAssignmentID: String?
+    let createdAt: Date
+    let reviewedAt: Date?
+}
+
+struct DriverRouteIssue: Identifiable, Equatable {
+    let id: String
+    let tripID: String?
+    let routeID: String
+    let category: String
+    let description: String
+    let latitude: Double?
+    let longitude: Double?
+    let status: String
+    let adminNote: String?
+    let createdAt: Date
+    let reviewedAt: Date?
 }
 
 struct DriverShiftSummary: Equatable {
